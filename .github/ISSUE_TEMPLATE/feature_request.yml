@@ -1,0 +1,31 @@
+name: 功能与新场景建议（Feature Request）
+description: 提出新功能想法、更多 AI 引擎适配，或面试 / 法律等新场景需求
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 建议类别
+      options:
+        - 研发需求评审体验优化
+        - 新场景：面试辅助
+        - 新场景：法律咨询
+        - 新平台：macOS / Linux 支持
+        - AI 引擎 / 语音识别模型适配
+        - 其他建议
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你的使用场景
+      placeholder: 简单说说在什么情况下会遇到这个需求，目前是怎么处理的。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      placeholder: 描述你希望在听析里看到的界面或交互效果。
+    validations:
+      required: false

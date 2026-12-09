@@ -1,0 +1,66 @@
+name: 问题反馈（Bug Report）
+description: 反馈闪退、录音/转写异常、AI 接入失败或界面显示问题
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 感谢反馈！提交前请勿粘贴包含真实业务源码、隐私录音文本或个人 API Key 的内容。紧急或私密问题也可直接发邮件至 `19824372747@163.com`。
+  - type: input
+    id: version
+    attributes:
+      label: 听析版本
+      placeholder: 例如：v1.0.0（安装版 / 便携版）
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统版本
+      placeholder: 例如：Windows 11 24H2 x64
+    validations:
+      required: true
+  - type: dropdown
+    id: meeting_app
+    attributes:
+      label: 使用的会议 / 语音软件
+      options:
+        - 飞书
+        - 钉钉
+        - 腾讯会议
+        - 微信电脑端
+        - 企业微信
+        - Zoom
+        - Microsoft Teams
+        - 未开会 / 模拟发言
+        - 其他
+    validations:
+      required: false
+  - type: dropdown
+    id: ai_engine
+    attributes:
+      label: 使用的 AI 接入方式
+      options:
+        - 仅本地转写（未接入 AI）
+        - 本机 CLI 托管（Antigravity / Claude Code / Codex / Gemini）
+        - 直连兼容 OpenAI API（DeepSeek / 通义千问等）
+        - 本地模型（Ollama / LM Studio）
+        - 手动复制指令接入桌面端助手
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 出现的问题是 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望表现 / 补充截图或报错文本
+      placeholder: 描述原本期望发生什么，如有脱敏截图或日志片段可直接粘贴。
+    validations:
+      required: false
