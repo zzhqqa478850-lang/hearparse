@@ -1,0 +1,53 @@
+听析 (HearParse) 软件许可协议
+Copyright © 2026 听析 HearParse（作者：马克杯温水）. 保留所有权利 (All Rights Reserved).
+
+本软件（包括但不限于「听析 / HearParse」桌面端可执行程序、安装程序、界面设计、图标、
+文档及随附资源，统称“本软件”）为专有闭源软件，并非开源软件。下载、安装或使用本软件
+即表示您同意以下条款：
+
+1. 使用授权（免费使用）
+   版权方授予您一项个人的、全球范围的、非独占的、不可转让、不可再许可且可撤销的免费
+   许可，允许您在符合适用法律法规的前提下，将官方发布的本软件安装并用于个人或团队内部
+   的会议转写与辅助工作。
+
+2. 保留权利与限制
+   除本协议明确授予的权限外，版权方保留对本软件及其源代码的一切权利。未经版权方事先
+   书面许可，您不得：
+   (a) 出售、出租、转授权、收费捆绑或以商业分发为目的再发布本软件；
+   (b) 对本软件进行篡改、重新打包、去除版权/署名标识，或冒充官方版本分发；
+   (c) 在适用法律明确允许的范围之外，对本软件进行反向工程、反编译或反汇编；
+   (d) 未经授权使用「听析」「HearParse」名称、字标或图标进行品牌背书或推广。
+
+3. 第三方组件与语音模型
+   本软件发行包中包含的第三方开源组件及离线语音识别模型权重（如 SenseVoice-Small）
+   均遵循其各自的上游许可协议，详见随附的 THIRD_PARTY_NOTICES.md。本协议不限制您在
+   相应第三方许可协议下就该等组件单独享有的权利。
+
+4. 隐私与合规责任
+   默认离线模式下，语音识别在您的本地设备完成。您在会议、访谈或咨询场景下使用录音与
+   转写功能时，应自行遵守所在国家/地区的法律法规及参会方知情同意要求，并自行承担相关
+   法律责任。
+
+5. 免责声明与责任限制
+   本软件按“现状”（AS IS）提供，不附带任何明示或默示的担保（包括但不限于适销性、特定
+   用途适用性、识别准确率或不侵权担保）。在适用法律允许的最大范围内，版权方不对因使用
+   或无法使用本软件而导致的任何直接、间接、附带或后果性损失承担责任。
+
+---
+
+English Summary (For Reference)
+
+HearParse ("Software") is proprietary software. Copyright © 2026 HearParse (Author: 马克杯温水).
+All rights reserved.
+
+- You are granted a free, non-exclusive, non-transferable, revocable license to
+  download and use official binary releases of the Software for personal or
+  internal team workflows.
+- You may not redistribute modified/repackaged builds, sell or commercially
+  sublicense the Software, remove copyright notices, use the HearParse / 听析
+  name or logo without permission, or reverse engineer the Software except as
+  permitted by applicable law.
+- Third-party libraries and offline ASR model weights bundled with or downloaded
+  by the Software remain governed by their respective licenses (see
+  THIRD_PARTY_NOTICES.md).
+- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.

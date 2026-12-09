@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>听析 HearParse — 开会的时候，需求自己落成文档</title>
+  <meta name="description" content="听析是一款本地离线的会议需求助手：实时旁听电脑上的语音会议（支持飞书、钉钉、腾讯会议、微信等），把双方发言转成文字，直连本机 AI CLI、兼容 OpenAI 的 API 或 Ollama 对照项目代码，即时找出待确认问题与代码冲突，最后整理成 PRD。语音识别在本地完成，音频默认不上传。" />
+  <meta name="theme-color" content="#e6ebf2" />
+  <meta property="og:title" content="听析 HearParse — 开会的时候，需求自己落成文档" />
+  <meta property="og:description" content="本地离线的会议需求助手。支持飞书、钉钉、腾讯会议、微信等桌面端会议，实时转写并双引擎直连 AI 对照项目代码，一键导出 PRD。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/shots/app-overview.webp" />
+  <link rel="icon" href="assets/icons/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="assets/icons/hearparse-512.png" />
+  <link rel="preload" as="image" href="assets/shots/app-overview.webp" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>/* finesse · register=brand · design-language=apple · apple-mode=editorial */</style>
+  <script src="site.config.js"></script>
+  <script src="releases.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <canvas id="ambientCanvas" class="ambient-bg" aria-hidden="true"></canvas>
+  <div class="ambient-grid" aria-hidden="true"></div>
+  <div class="ambient-grain" aria-hidden="true"></div>
+  <a class="skip" href="#main">跳到正文</a>
+
+  <!-- ============ 顶部导航 ============ -->
+  <header class="nav" id="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#top" aria-label="听析 HearParse 首页">
+        <img src="assets/icons/hearparse-mark-256.png" alt="" width="28" height="28" />
+        <span class="brand-name">听析</span><span class="brand-latin">HearParse</span>
+      </a>
+
+      <div class="island" id="island" aria-hidden="true">
+        <span class="island-tag"><b class="t-listen">听</b><b class="t-speak">说</b></span>
+        <canvas class="island-wave" id="islandWave" width="120" height="22"></canvas>
+        <span class="island-label" id="islandLabel"></span>
+      </div>
+
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#how">工作原理</a>
+        <a href="#features">功能</a>
+        <a href="#faq">常见问题</a>
+        <a href="#contact">联系反馈</a>
+        <a role="link" aria-disabled="true" data-gh-link="repo" class="gh-link is-pending" title="发布页将在正式上线时开放">GitHub</a>
+        <a class="pill pill-sm" href="#download">下载</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ 首屏 ============ -->
+    <section class="hero" id="top" aria-labelledby="heroTitle">
+      <div class="wrap hero-copy">
+        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.0</span></p>
+        <h1 id="heroTitle">开会的时候，<br />需求自己落成文档。</h1>
+        <p class="hero-lead">
+          听析在你的电脑上实时旁听语音会议（飞书、钉钉、腾讯会议、微信等），把双方发言转成文字，直连常用 AI 助手或本地模型对照代码，整理追问、冲突与 PRD。
+        </p>
+        <div class="hero-cta">
+          <a class="pill pill-lg" href="#download" data-dl="primary" id="heroDownload">
+            <span data-dl-label>下载 Windows 版</span>
+          </a>
+          <a class="link-more" href="#how">看看它怎么工作<span aria-hidden="true"> ›</span></a>
+        </div>
+        <p class="hero-meta" id="heroMeta">
+          <span data-rel="version-full">v1.0.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">212 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费使用</span>
+        </p>
+      </div>
+
+      <figure class="hero-shot wrap-wide">
+        <div class="window">
+          <div class="window-bar" aria-hidden="true">
+            <img src="assets/icons/hearparse-mark-256.png" alt="" width="16" height="16" />
+            <span>听析 HearParse</span>
+            <span class="win-ctl"><i></i><i></i><i></i></span>
+          </div>
+          <img class="window-img" src="assets/shots/app-overview.webp" width="1440" height="900"
+               alt="听析桌面端主界面：左侧是对话气泡形式的实时转写，中间是待向对方追问的问题，右侧是代码冲突预警和已明确的需求列表。" />
+        </div>
+        <figcaption class="shot-note">界面截图，使用演示会议内容。</figcaption>
+      </figure>
+    </section>
+
+    <!-- ============ 声音不出电脑 ============ -->
+    <div class="dark-stage" id="darkStage">
+    <section class="dark" id="privacy" aria-labelledby="privacyTitle">
+      <div class="wrap">
+        <h2 id="privacyTitle">声音不出你的电脑。</h2>
+        <p class="dark-lead">
+          语音识别模型已经装在安装包里，断网也能转写。会议声音和你的麦克风分成两路，各自在本地识别，录音不落盘、不上传。
+        </p>
+      </div>
+
+      <div class="scope wrap-wide" role="img" aria-label="双路声纹示意：上方蓝色是会议里对方的声音，下方绿色是你自己的麦克风。">
+        <div class="scope-head" aria-hidden="true">
+          <span class="ch ch-a"><i></i>CH-A 对方声音</span>
+          <span class="ch ch-b"><i></i>CH-B 我的麦克风</span>
+          <span class="scope-tag">本地离线</span>
+        </div>
+        <canvas id="scopeCanvas" class="scope-canvas" width="1200" height="260" aria-hidden="true"></canvas>
+      </div>
+
+      <dl class="facts wrap">
+        <div><dt>226 MB</dt><dd>离线语音模型，安装即用</dd></div>
+        <div><dt>0</dt><dd>默认情况下上传的音频</dd></div>
+        <div><dt>约 2 秒</dt><dd>模型加载完成（测试机实测）</dd></div>
+      </dl>
+    </section>
+    </div>
+
+    <!-- ============ 工作原理 ============ -->
+    <section class="how" id="how" aria-labelledby="howTitle">
+      <div class="wrap">
+        <h2 id="howTitle" class="sec-title">四步，从一场会到一份 PRD。</h2>
+      </div>
+
+      <div class="rail-sticky">
+        <nav class="rail" id="rail" aria-label="工作步骤">
+          <span class="rail-hl" id="railHl" aria-hidden="true"></span>
+          <ol>
+            <li><a href="#step-1" data-step="1" aria-current="step">收听</a></li>
+            <li><a href="#step-2" data-step="2">转写</a></li>
+            <li><a href="#step-3" data-step="3">分析</a></li>
+            <li><a href="#step-4" data-step="4">成文</a></li>
+          </ol>
+        </nav>
+      </div>
+
+      <div class="steps wrap">
+        <article class="step" id="step-1" data-step="1">
+          <div class="step-copy">
+            <p class="step-no">01</p>
+            <h3>同时听两路声音</h3>
+            <p>一路是会议里对方的声音（直接录电脑扬声器），一路是你自己的麦克风。不用装虚拟声卡，也不用把机器人拉进会议。</p>
+            <p class="step-aside">收听一会儿后，声纹面板会自动收进顶部的小胶囊（上蓝为对方、下绿为你），把屏幕让给会议内容；支持可选全局热键 <code>Ctrl+Alt+L</code> 一键启停，会中也可随时单独开关对方声音、麦克风与自动分析。</p>
+          </div>
+          <div class="step-media media-island">
+            <img src="assets/shots/app-island-pill.webp" width="350" height="36" loading="lazy"
+                 alt="收进顶部的黑色小胶囊：左侧是计时，中间是上蓝下绿的声音柱，右侧是快速分析、展开和停止按钮。" />
+          </div>
+        </article>
+
+        <article class="step" id="step-2" data-step="2">
+          <div class="step-copy">
+            <p class="step-no">02</p>
+            <h3>说完一句，就出一句字</h3>
+            <p>内置 SenseVoice-Small 本地识别。对话按聊天气泡排开：左边灰色是对方，右边蓝色是你，手动补充的内容放在中间。</p>
+          </div>
+          <div class="step-media media-card">
+            <img src="assets/shots/app-transcript.webp" width="444" height="639" loading="lazy"
+                 alt="实时语音流：对方的发言是左侧灰色气泡，我的发言是右侧蓝色气泡，中间一条是手动补充。" />
+          </div>
+        </article>
+
+        <article class="step" id="step-3" data-step="3">
+          <div class="step-copy">
+            <p class="step-no">03</p>
+            <h3>对照你的代码，提前发现冲突</h3>
+            <p>一键后台托管本机已登录的 AI 编程助手 CLI（免填 API Key），或直连 DeepSeek 等兼容 OpenAI 的接口与本机 Ollama。它会边听会边读项目代码，列出要追问的问题，并标出和现有代码对不上的地方，比如「手机号在接口里是明文输出」。</p>
+            <p class="step-aside">也保留手动复制指令接入桌面端助手的方式。分析过程对业务源码严格只读，听析只向项目里的 <code>.meeting-copilot/</code> 目录原子写入分析结果与 PRD。</p>
+          </div>
+          <div class="step-media media-card">
+            <img src="assets/shots/app-conflicts.webp" width="418" height="295" loading="lazy"
+                 alt="代码冲突卡片：高风险——手机号字段在 OrderSchema 中为明文输出；警告——同步接口查询 30 万行会触发网关超时。" />
+          </div>
+        </article>
+
+        <article class="step" id="step-4" data-step="4">
+          <div class="step-copy">
+            <p class="step-no">04</p>
+            <h3>会开完，PRD 也写好了</h3>
+            <p>会上已经说定的需求会自动分成「归我」「他人」「待认领」。点一下就能导出 Markdown 格式的 PRD 存进项目的 <code>docs/</code> 目录，已结束的会议也支持一键归档与恢复回看。</p>
+          </div>
+          <div class="step-media media-card">
+            <img src="assets/shots/app-reqs.webp" width="418" height="333" loading="lazy"
+                 alt="已明确需求列表：按归我、他人、待认领分类，底部是导出 PRD 到 docs 目录的按钮。" />
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ 功能 ============ -->
+    <section class="features" id="features" aria-labelledby="featTitle">
+      <div class="wrap">
+        <h2 id="featTitle" class="sec-title">为开会的人设计，<br />不打扰正在说话的人。</h2>
+      </div>
+
+      <div class="bento wrap-wide">
+        <article class="tile tile-hero">
+          <div class="tile-copy">
+            <h3>收听时自动收起，内容永远在前面。</h3>
+            <p>开始收听约 6 秒后，声纹面板会自动收进顶部胶囊，阅读区域多出一大块。想看完整声纹，点一下胶囊就能展开。</p>
+          </div>
+          <img src="assets/shots/app-live-island.webp" width="1440" height="900" loading="lazy"
+               alt="收听中的听析：声纹面板已收进顶部黑色胶囊，下方转写、追问、冲突三栏完整显示。" />
+        </article>
+
+        <article class="tile tile-agents">
+          <h3>双引擎一键直连 AI</h3>
+          <p>免切窗口复用本机 CLI（免 Key），或直连主流 API 与免费本地模型；也支持手动复制接入。</p>
+          <ul class="agent-list" aria-label="支持的 AI 引擎与助手">
+            <li>Antigravity CLI</li><li>Claude Code</li><li>Codex</li><li>DeepSeek</li><li>Ollama</li><li>LM Studio</li>
+          </ul>
+        </article>
+
+        <article class="tile tile-who">
+          <h3>分得清谁在说话</h3>
+          <p>设置好姓名和岗位后，你的发言会自动标成「姓名(我)」，需求也会分好归属。</p>
+          <div class="who-demo" aria-hidden="true">
+            <span class="b b-other">退款单也要一起导出。</span>
+            <span class="b b-me">好，我来出异步导出接口。</span>
+          </div>
+        </article>
+
+        <article class="tile tile-workflow">
+          <h3>全局热键与历史归档</h3>
+          <p>按需开启应急热键，不切回窗口也能一键启停收听；旧会议随时归档、恢复或开新会。</p>
+          <div class="hotkey-demo" aria-hidden="true">
+            <div class="hotkey-keys">
+              <kbd>Ctrl</kbd><i>+</i><kbd>Alt</kbd><i>+</i><kbd>L</kbd>
+            </div>
+            <ul class="hotkey-meta">
+              <li><span>双路通道</span><b>会中独立开关</b></li>
+              <li><span>自动分析</span><b>停顿即时触发</b></li>
+              <li><span>归档 / 新会</span><b>随时保存恢复</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="tile tile-ai-panel">
+          <div class="tile-copy">
+            <h3>免切窗口，<br />只读查代码。</h3>
+            <p>在听析内直接扫描并托管本机 CLI，自动续接上下文；内置只读查库工具，业务源码零改动，分析结果与 PRD 原子落盘。</p>
+          </div>
+          <img src="assets/shots/app-ai-connect.webp" width="720" height="732" loading="lazy"
+               alt="接入 AI 助手弹窗：支持本机 CLI 免 Key 后台托管、直连 API 与 Ollama 以及手动复制三种模式，并显示只读核对工作区代码说明。" />
+        </article>
+
+        <article class="tile tile-offline">
+          <div class="tile-copy">
+            <h3>模型已内置，<br />断网也能用。</h3>
+            <p>默认使用随包内置的 SenseVoice-Small。需要更高识别精度时，可以在设置里另外下载 FireRed 模型。</p>
+          </div>
+          <img src="assets/shots/app-settings.webp" width="640" height="686" loading="lazy"
+               alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线，底部写着听析 HearParse v1.0.0 桌面端。" />
+        </article>
+
+        <article class="tile tile-fact">
+          <p class="fact-big">免费</p>
+          <p>个人与团队免费下载，无需注册或订阅。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ 下载 ============ -->
+    <section class="download" id="download" aria-labelledby="dlTitle">
+      <div class="wrap">
+        <h2 id="dlTitle" class="sec-title">下载听析</h2>
+        <p class="dl-sub">
+          <span data-rel="version-full">v1.0.0</span> · <span data-rel="date">2026-12-09</span> 发布
+          <a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明 ›</a>
+        </p>
+        <p class="os-hint" id="osHint" hidden></p>
+      </div>
+
+      <div class="dl-grid wrap-wide" id="dlGrid">
+        <!-- Windows -->
+        <article class="dl-card" data-os="win" id="dlWin">
+          <header class="dl-head">
+            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            <h3>Windows</h3>
+            <span class="dl-badge" data-dl-status>可下载</span>
+          </header>
+          <p class="dl-req" data-dl-req>Windows 10 1809+ / Windows 11 · x64</p>
+
+          <div class="dl-actions">
+            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.0.0-win-x64-Setup.exe" download="HearParse-1.0.0-win-x64-Setup.exe">
+              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 212 MB</span>
+            </a>
+            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.0.0-win-x64-portable.zip" download="HearParse-1.0.0-win-x64-portable.zip">
+              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 235 MB</span>
+            </a>
+          </div>
+
+          <div class="hash-list" aria-label="SHA-256 校验值">
+            <div class="hash" data-hash="setup">
+              <span class="hash-name">安装版 SHA-256</span>
+              <code class="hash-val" data-hash-val>9d7f041c7dd04141c1970c63396bb5d691c8c7c3d3fdfc50ae77979b83943712</code>
+              <button class="copy" type="button" data-copy>复制</button>
+            </div>
+            <div class="hash" data-hash="portable">
+              <span class="hash-name">便携版 SHA-256</span>
+              <code class="hash-val" data-hash-val>939a897f7010ecf4e5c94a32465a386788d5a321a53cf8059c2070ce2c67f3fe</code>
+              <button class="copy" type="button" data-copy>复制</button>
+            </div>
+          </div>
+        </article>
+
+        <!-- macOS -->
+        <article class="dl-card is-planned" data-os="mac" id="dlMac">
+          <header class="dl-head">
+            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M1 19h22"/></svg>
+            <h3>macOS</h3>
+            <span class="dl-badge" data-dl-status>即将推出</span>
+          </header>
+          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · 规划中</p>
+          <p class="dl-soon">macOS 版需要换成系统自带的录音方式，正在规划中。可以先在 GitHub 发布页关注（Watch），上线时会收到通知。</p>
+        </article>
+
+        <!-- Linux -->
+        <article class="dl-card is-planned" data-os="linux" id="dlLinux">
+          <header class="dl-head">
+            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>
+            <h3>Linux</h3>
+            <span class="dl-badge" data-dl-status>即将推出</span>
+          </header>
+          <p class="dl-req" data-dl-req>x64 · AppImage / deb · 规划中</p>
+          <p class="dl-soon">Linux 版计划以 AppImage 和 deb 两种格式提供，正在规划中。</p>
+        </article>
+      </div>
+
+      <div class="wrap">
+        <details class="smartscreen" id="smartscreenTip">
+          <summary>第一次打开时提示「Windows 已保护你的电脑」怎么办？</summary>
+          <div class="ss-body">
+            <p>1.0 版本暂时还没有购买代码签名证书，所以 Windows 会把它当成「未知发布者」。确认文件来自本站或 GitHub 后：</p>
+            <ol>
+              <li>在提示窗口里点 <b>更多信息</b>；</li>
+              <li>再点 <b>仍要运行</b>。</li>
+            </ol>
+            <p>想确认文件没有被改动过，可以在下载目录打开 PowerShell，运行下面这行命令，把结果和上面的 SHA-256 对比：</p>
+            <div class="cmd">
+              <code id="hashCmd">Get-FileHash .\HearParse-1.0.0-win-x64-Setup.exe -Algorithm SHA256</code>
+              <button class="copy" type="button" data-copy-target="hashCmd">复制</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============ 系统要求 + 常见问题 ============ -->
+    <section class="faq" id="faq" aria-labelledby="faqTitle">
+      <div class="wrap faq-grid">
+        <div class="req">
+          <h2 class="sec-title sec-title-sm">系统要求</h2>
+          <dl class="req-list">
+            <div><dt>系统</dt><dd>Windows 10 1809 及以上 / Windows 11，64 位</dd></div>
+            <div><dt>内存</dt><dd>建议 8 GB 及以上</dd></div>
+            <div><dt>磁盘</dt><dd>安装后约 480 MB</dd></div>
+            <div><dt>运行组件</dt><dd>Microsoft Edge WebView2（Windows 11 已自带）</dd></div>
+            <div><dt>声音</dt><dd>任意扬声器或耳机 + 一个麦克风</dd></div>
+          </dl>
+        </div>
+
+        <div class="qa">
+          <h2 class="sec-title sec-title-sm" id="faqTitle">常见问题</h2>
+          <details>
+            <summary>需要联网吗？</summary>
+            <p>不需要。语音识别模型已经装在安装包里，断网也能收听和转写。只有你主动下载额外的模型时才会联网。</p>
+          </details>
+          <details>
+            <summary>会议内容会被上传吗？</summary>
+            <p>默认不会。语音识别在你的电脑上离线完成，原始录音不保存成文件，转写文本、项目源码、姓名与 API Key 均留在本地。设置里有一个可选的 Gemini 云端识别，只有你自己填写密钥并主动切换过去，才会把音频发给云端。</p>
+          </details>
+          <details>
+            <summary>需求分析是在哪里完成的？</summary>
+            <p>提供三种方式任选：后台托管本机 AI CLI（Antigravity、Claude Code、Codex、Gemini，复用已有登录免 API Key）、直连兼容 OpenAI 的接口（DeepSeek、通义千问、智谱、硅基流动等）或本机免费 Ollama / LM Studio，以及手动复制指令接入桌面端助手。数据是否联网取决于你选用的模型或助手。</p>
+          </details>
+          <details>
+            <summary>会有任何联网统计吗？</summary>
+            <p>未配置统计端点或断网时完全零联网。正式版若启用统计端点，仅在启动时每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key；你可在「设置 → AI 与偏好」查看完整 JSON 示例、一键关闭或重置匿名 ID。</p>
+          </details>
+          <details>
+            <summary>支持哪些会议或语音软件？</summary>
+            <p>飞书、钉钉、腾讯会议、微信 / 企业微信电脑端语音、Zoom、Teams 等都可以。听析直接采集电脑播放的系统音频与本地麦克风，不依赖会议软件插件或机器人，只要在电脑端出声即可使用（当前主要在飞书会议上做过充分实测）。</p>
+          </details>
+          <details>
+            <summary>需要安装 Python 吗？</summary>
+            <p>不需要。安装包里已经带好全部运行环境，手动接入桌面端助手用的也是随附的 <code>hearparse-wait.exe</code>。</p>
+          </details>
+          <details>
+            <summary>收费吗？</summary>
+            <p>当前版本免费使用，无需注册账号，也没有转写时长限制。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot" id="contact" aria-labelledby="footContactTitle">
+    <div class="wrap-wide">
+      <div class="foot-main">
+        <div class="foot-left">
+          <div class="foot-lockup">
+            <a class="foot-brand" href="#top" aria-label="返回听析 HearParse 顶部">
+              <img src="assets/icons/hearparse-mark-256.png" alt="" width="40" height="40" />
+              <span class="foot-brand-text">
+                <strong id="footContactTitle">听析</strong>
+                <span>HearParse</span>
+              </span>
+            </a>
+            <span class="foot-divider" aria-hidden="true"></span>
+            <p class="foot-motto">开会的时候，<br />需求自己落成文档。</p>
+          </div>
+
+          <div class="foot-socials" aria-label="联系与社交入口">
+            <a class="foot-ico" href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto aria-label="发送意见反馈邮件" title="发送意见反馈邮件">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4.5 7l7.5 6 7.5-6"/></svg>
+            </a>
+            <button class="foot-ico" type="button" data-copy data-copy-icon data-contact-copy data-copy-value="19824372747@163.com" aria-label="复制反馈邮箱地址" title="复制反馈邮箱">
+              <svg class="ico-default" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="ico-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            </button>
+            <button class="foot-ico" type="button" data-open-qr="xiaohongshu" aria-label="查看小红书二维码" title="小红书 · 马克杯温水">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h11a3 3 0 0 1 3 3V19l-5.5-2.8L8 19v-11a3.5 3.5 0 0 0-3-3.5z"/><path d="M5 4.5V16a2 2 0 0 0 2 2h1"/></svg>
+            </button>
+            <button class="foot-ico" type="button" data-open-qr="wechat" aria-label="查看微信二维码" title="微信 · 张鱼小丸子">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 15.5c-3.6 0-6.5-2.4-6.5-5.3S5.9 5 9.5 5 16 7.3 16 10.2c0 2.9-2.9 5.3-6.5 5.3-.7 0-1.4-.1-2-.3L4.5 16.8l.8-2.3"/><path d="M15.8 10.3c2.9.3 5.2 2.2 5.2 4.6 0 1.2-.6 2.3-1.5 3.1l.6 1.8-2.2-1.1c-.6.2-1.3.3-2 .3-2.5 0-4.6-1.3-5.2-3.2"/></svg>
+            </button>
+            <a class="foot-ico gh-link is-pending" role="link" aria-disabled="true" data-gh-link="repo" aria-label="GitHub 发布页" title="发布页将在正式上线时开放">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/></svg>
+            </a>
+          </div>
+
+          <div class="foot-mail">
+            <span class="foot-mail-tag">意见反馈优先邮箱</span>
+            <a class="foot-mail-addr" href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto data-contact-email>19824372747@163.com</a>
+            <button class="foot-mail-copy" type="button" data-copy data-contact-copy data-copy-value="19824372747@163.com">复制</button>
+          </div>
+
+          <div class="foot-qrs">
+            <div class="qr-item">
+              <button class="qr-tile" type="button" data-open-qr="xiaohongshu" aria-label="放大查看小红书二维码（马克杯温水，小红书号 801139436）">
+                <span class="qr-frame">
+                  <img src="assets/qr/xiaohongshu.webp" width="116" height="116" loading="lazy"
+                       alt="小红书二维码：马克杯温水，小红书号 801139436" />
+                </span>
+                <span class="qr-name">小红书 · 马克杯温水</span>
+              </button>
+              <button class="qr-sub qr-sub-copy" type="button" data-copy data-copy-value="801139436" title="点击复制小红书号">ID 801139436</button>
+            </div>
+
+            <div class="qr-item">
+              <button class="qr-tile" type="button" data-open-qr="wechat" aria-label="放大查看微信二维码（张鱼小丸子）">
+                <span class="qr-frame">
+                  <img src="assets/qr/wechat.webp" width="116" height="116" loading="lazy"
+                       alt="微信二维码：张鱼小丸子" />
+                </span>
+                <span class="qr-name">微信 · 张鱼小丸子</span>
+              </button>
+              <span class="qr-sub">点击放大扫码</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot-cols">
+          <nav class="foot-col" aria-label="产品导航">
+            <h3>产品</h3>
+            <ul>
+              <li><a href="#how">工作原理</a></li>
+              <li><a href="#features">核心功能</a></li>
+              <li><a href="#download">下载安装</a></li>
+              <li><a href="#faq">系统要求</a></li>
+              <li><a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明</a></li>
+            </ul>
+          </nav>
+
+          <nav class="foot-col" aria-label="反馈与支持">
+            <h3>反馈与支持</h3>
+            <ul>
+              <li><a href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto>邮件反馈（优先）</a></li>
+              <li><button class="foot-link-btn" type="button" data-copy data-contact-copy data-copy-value="19824372747@163.com">复制反馈邮箱</button></li>
+              <li><a href="#smartscreenTip">首次运行提示</a></li>
+              <li><a href="#faq">常见问题</a></li>
+              <li><a role="link" aria-disabled="true" data-gh-link="issues" class="gh-link is-pending" title="发布页将在正式上线时开放">GitHub Issues</a></li>
+            </ul>
+          </nav>
+
+          <nav class="foot-col" aria-label="联系与条款">
+            <h3>联系与条款</h3>
+            <ul>
+              <li><button class="foot-link-btn" type="button" data-open-qr="xiaohongshu">小红书扫码</button></li>
+              <li><button class="foot-link-btn" type="button" data-open-qr="wechat">微信扫码</button></li>
+              <li><a href="#privacy">隐私说明</a></li>
+              <li><a role="link" aria-disabled="true" data-gh-link="releases" class="gh-link is-pending" title="发布页将在正式上线时开放">历史版本</a></li>
+              <li><a role="link" aria-disabled="true" data-gh-link="license" class="gh-link is-pending" title="发布页将在正式上线时开放">许可协议</a></li>
+              <li><a role="link" aria-disabled="true" data-gh-link="notices" class="gh-link is-pending" title="发布页将在正式上线时开放">第三方声明</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+
+      <div class="foot-bottom">
+        <span class="foot-bottom-grp">© 2026 听析 HearParse（作者：马克杯温水）版权所有<i aria-hidden="true">·</i>保留所有权利</span>
+        <i class="foot-bottom-sep" aria-hidden="true">·</i>
+        <span class="foot-bottom-grp"><a href="#privacy">隐私说明</a><i aria-hidden="true">·</i><a href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto>反馈邮箱 <span data-contact-email>19824372747@163.com</span></a></span>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="qr-dialog" id="qrDialog" aria-labelledby="qrDialogTitle" aria-describedby="qrDialogHint">
+    <div class="qr-dialog-card">
+      <button class="qr-dialog-close" type="button" id="qrDialogClose" aria-label="关闭二维码弹窗">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <p class="qr-dialog-kicker" id="qrDialogLabel">小红书</p>
+      <h3 class="qr-dialog-title" id="qrDialogTitle">马克杯温水</h3>
+      <div class="qr-dialog-frame">
+        <img id="qrDialogImg" src="assets/qr/xiaohongshu.webp" width="248" height="248" alt="二维码放大预览" />
+      </div>
+      <div class="qr-dialog-handle" id="qrDialogHandleRow" hidden>
+        <span id="qrDialogHandleText"></span>
+        <button class="qr-dialog-copy" type="button" id="qrDialogCopy" data-copy>复制</button>
+      </div>
+      <p class="qr-dialog-hint" id="qrDialogHint">打开小红书扫一扫关注动态或私信交流</p>
+    </div>
+  </dialog>
+</body>
+</html>
