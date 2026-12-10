@@ -5,11 +5,12 @@
 
 ---
 
-## 1. 离线语音识别模型权重
+## 1. 离线语音识别与端点检测模型权重
 
 | 模型 | 分发方式 | 上游权重仓库 | 上游来源与协议 |
 | --- | --- | --- | --- |
 | **SenseVoice-Small**（int8 ONNX） | 默认内置于 Windows 完整安装包 | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09` | 源自 Alibaba FunAudioLLM / `FunAudioLLM/SenseVoice`（`FunASR Model License`，详见 `https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE`），经 `k2-fsa/sherpa-onnx` 导出为 ONNX |
+| **Silero VAD**（ONNX） | 默认内置于 Windows 完整版与轻量版安装包 | `csukuangfj/vad`（`silero_vad.onnx`） | 源自 Silero Team / `snakers4/silero-vad`（**MIT License**，详见 `https://github.com/snakers4/silero-vad/blob/master/LICENSE`），经 `k2-fsa/sherpa-onnx` 托管分发 |
 | **FireRedASR-AED-L**（ONNX） | 不随包内置，由用户在设置中按需自行下载 | `csukuangfj/sherpa-onnx-fire-red-asr-large-zh_en-2025-02-16` | 源自 `FireRedTeam/FireRedASR`，经 `k2-fsa/sherpa-onnx` 导出为 ONNX；请遵循上游模型许可协议 |
 
 ---

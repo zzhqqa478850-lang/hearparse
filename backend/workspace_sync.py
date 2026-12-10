@@ -4,12 +4,130 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.paths import get_bundle_dir, get_config_file, get_user_data_dir
+from backend.workspace_tools import (
+    build_repo_map,
+    render_prd_markdown,
+    scan_workspace_hotword_candidates,
+)
+
+REPO_MAP_TTL_SEC = 300.0
+_MAX_HOTWORD_LEN = 48
+_HOTWORD_SPLIT_RE = re.compile(r"[\r\n,，、;；]+")
+_PUNCT_STRIP_RE = re.compile(r"[\s，。！？、,.!?;；:：~～…·—\-_（）()\[\]【】\"'“”‘’「」『』《》<>]+")
+_ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9_/-]{2,}")
+
+_HIGH_SIGNAL_KEYWORDS = (
+    "不行", "不要", "不做", "不用", "砍掉", "去掉", "取消", "放弃", "否决", "推翻",
+    "先不", "暂缓", "延期", "改用", "换成", "同意", "通过", "拍板", "确认", "确定",
+    "就这么定", "定了", "没问题", "我来做", "我负责", "我跟进", "我来处理", "有问题",
+    "报错", "冲突", "上线", "发版", "兼容", "回滚", "接口", "字段", "表结构",
+)
+
+_ASCII_FILLER_WORDS = {
+    "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "hi", "hey", "hello",
+    "bye", "byebye", "thanks", "thank", "you", "thx", "ty", "got", "it",
+    "ha", "haha", "hahaha", "hehe", "um", "umm", "uh", "uhh", "ah", "oh",
+    "hm", "hmm", "hmmm", "yo", "test", "testing", "well", "right",
+}
+
+_FILLER_EXACT = {
+    "嗯", "嗯嗯", "嗯嗯嗯", "恩", "恩恩", "啊", "啊啊", "哦", "哦哦", "噢", "噢噢",
+    "呃", "呃呃", "额", "额额", "诶", "哎", "唉", "嘿", "哈", "哈哈", "哈哈哈",
+    "哈哈哈哈", "呵呵", "嘿嘿", "嘶", "唔", "嘛", "呀", "哇",
+    "好", "好的", "好好", "好好好", "好嘞", "好哒", "好呀", "行", "行行", "行吧",
+    "对", "对对", "对对对", "对的", "是对的", "是", "是的", "是的是的", "没错",
+    "收到", "了解", "明白", "知道了", "懂了", "了解了解", "收到收到",
+    "谢谢", "谢谢啊", "多谢", "感谢", "辛苦", "辛苦了", "麻烦了",
+    "不好意思", "抱歉", "没事", "没事儿", "没关系", "不客气",
+    "稍等", "稍等一下", "等一下", "等会", "等会儿", "我看看", "我看一下",
+    "喂", "喂喂", "喂喂喂", "你好", "您好", "大家好", "哈喽",
+    "早", "早上好", "上午好", "下午好", "晚上好", "拜拜", "再见", "回头聊", "先这样",
+    "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "gotit",
+    "thanks", "thankyou", "thx", "hi", "hey", "hello", "bye", "byebye",
+}
+
+_PHATIC_REGEXES = (
+    re.compile(r"^[嗯恩啊哦噢呃额哈呵嘿诶哎嘶唔呀哇]+$"),
+    re.compile(r"^(?:喂+)?(?:大家|你|你们)?(?:现在)?(?:能|可以)?(?:听到|听见|听得见|听得到)(?:我|我说话|我的声音|我这边)?(?:吗|么)$"),
+    re.compile(r"^(?:有声音|能看到屏幕|看得到屏幕|能看见屏幕|屏幕能看到|看得清|清楚)(?:吗|么)$"),
+    re.compile(r"^(?:声音|网络|麦)?(?:有点|太)?(?:小|卡|卡顿|断断续续|听不清|听不太清)(?:了|啊|呀)?$"),
+    re.compile(r"^(?:ha|he|um|uh|hm)+$", re.IGNORECASE),
+)
+
+_SINGLE_CHAR_KEEP = {"不", "否", "停", "删", "改", "加"}
+
+
+def _workspace_config_key(workspace: Path | str) -> str:
+    return os.path.normcase(str(Path(workspace).expanduser().resolve()))
+
+
+def parse_hotwords(raw: Any, limit: int = 80) -> List[str]:
+    """Parses manual hotwords from a list or delimited string, preserving spaces inside phrases."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = _HOTWORD_SPLIT_RE.split(raw)
+    elif isinstance(raw, list):
+        items = []
+        for entry in raw:
+            if isinstance(entry, str):
+                items.extend(_HOTWORD_SPLIT_RE.split(entry))
+    else:
+        return []
+
+    out: List[str] = []
+    seen_lower: set[str] = set()
+    for item in items:
+        term = re.sub(r"\s+", " ", item.strip().strip("`\"'“”‘’"))
+        if not term:
+            continue
+        if len(term) > _MAX_HOTWORD_LEN:
+            term = term[:_MAX_HOTWORD_LEN].rstrip()
+        low = term.lower()
+        if low in seen_lower:
+            continue
+        seen_lower.add(low)
+        out.append(term)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def is_low_signal_utterance(text: str, source: str = "asr") -> bool:
+    """Returns True for standalone fillers, greetings, and mic checks that should not trigger AI runs.
+
+    Decision and negation cues (e.g. 同意/没问题/不行/砍掉/我来做/no) are intentionally retained.
+    Manual user notes always bypass this gate.
+    """
+    if source != "asr":
+        return False
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    norm = _PUNCT_STRIP_RE.sub("", raw)
+    if not norm:
+        return True
+    low = norm.lower()
+
+    if any(kw in norm for kw in _HIGH_SIGNAL_KEYWORDS):
+        return False
+    for tok in _ASCII_TOKEN_RE.findall(raw):
+        if tok.lower() not in _ASCII_FILLER_WORDS:
+            return False
+    if low in _FILLER_EXACT:
+        return True
+    if any(rx.fullmatch(norm) for rx in _PHATIC_REGEXES):
+        return True
+    if len(norm) == 1 and norm not in _SINGLE_CHAR_KEEP:
+        return True
+    return False
 
 COPILOT_DIR_NAME = ".meeting-copilot"
 APP_ROOT = get_bundle_dir()
@@ -67,7 +185,12 @@ class WorkspaceSyncManager:
         self.auto_trigger_min_entries: int = 3
         self.auto_trigger_interval_sec: int = 25
         self._entries_since_trigger: int = 0
+        self._filtered_entries_since_trigger: int = 0
         self._last_trigger_ts: float = 0.0
+        self._cache_lock = threading.Lock()
+        self._repo_map_cache: Dict[str, Dict[str, Any]] = {}
+        self._repo_map_inflight: set[str] = set()
+        self._candidates_cache: Dict[str, List[str]] = {}
 
         saved = self.config.get("current_workspace")
         if saved and Path(saved).is_dir():
@@ -102,6 +225,8 @@ class WorkspaceSyncManager:
                 "telemetry_install_id": "",
                 "telemetry_last_ping_date": "",
                 "telemetry_last_meeting_date": "",
+                "dismissed_update_version": "",
+                "workspace_hotwords": {},
             },
         )
         # Migrate legacy faster-whisper config automatically
@@ -133,7 +258,198 @@ class WorkspaceSyncManager:
         cfg.setdefault("telemetry_install_id", "")
         cfg.setdefault("telemetry_last_ping_date", "")
         cfg.setdefault("telemetry_last_meeting_date", "")
+        cfg.setdefault("dismissed_update_version", "")
+        if not isinstance(cfg.get("workspace_hotwords"), dict):
+            cfg["workspace_hotwords"] = {}
         return cfg
+
+    # ── Per-Workspace Hotwords & In-Memory Repo Map Cache ───────────────────
+    def _resolve_workspace(self, workspace: Optional[Path] = None) -> Optional[Path]:
+        ws = workspace if workspace is not None else self.current_workspace
+        if not ws:
+            return None
+        try:
+            return Path(ws).expanduser().resolve()
+        except OSError:
+            return None
+
+    def _compute_and_store_index(self, ws: Path, key: str) -> Tuple[Dict[str, Any], List[str]]:
+        repo_map = build_repo_map(ws)
+        candidates = scan_workspace_hotword_candidates(ws)
+        entry = {**repo_map, "_monotonic_ts": time.monotonic()}
+        with self._cache_lock:
+            self._repo_map_cache[key] = entry
+            self._candidates_cache[key] = candidates
+        return repo_map, candidates
+
+    def schedule_workspace_index(self, workspace: Optional[Path] = None, force: bool = False) -> None:
+        """Silently warms the in-memory Repo Map and default hotword candidates in a daemon thread."""
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            return
+        key = _workspace_config_key(ws)
+        with self._cache_lock:
+            if key in self._repo_map_inflight:
+                return
+            cached = self._repo_map_cache.get(key)
+            if (
+                not force
+                and cached is not None
+                and cached.get("ready")
+                and (time.monotonic() - float(cached.get("_monotonic_ts", 0.0))) < REPO_MAP_TTL_SEC
+                and key in self._candidates_cache
+            ):
+                return
+            self._repo_map_inflight.add(key)
+
+        def _worker() -> None:
+            try:
+                self._compute_and_store_index(ws, key)
+            except Exception:
+                pass
+            finally:
+                with self._cache_lock:
+                    self._repo_map_inflight.discard(key)
+
+        threading.Thread(target=_worker, daemon=True, name="workspace-index").start()
+
+    def refresh_workspace_index(self, workspace: Optional[Path] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Synchronously rebuilds Repo Map and auto-scanned hotword candidates for the target workspace."""
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            raise ValueError("请先选择一个有效的工作区")
+        key = _workspace_config_key(ws)
+        self._compute_and_store_index(ws, key)
+        return self.get_repo_map_status(ws), self.get_workspace_hotwords(ws, allow_sync_scan=False)
+
+    def get_repo_map(
+        self,
+        workspace: Optional[Path] = None,
+        *,
+        refresh: bool = False,
+        allow_sync: bool = True,
+    ) -> Dict[str, Any]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            return {
+                "workspace": "",
+                "ready": False,
+                "text": "",
+                "tree_count": 0,
+                "key_file_count": 0,
+                "truncated": False,
+                "chars": 0,
+                "generated_at": "",
+                "elapsed_ms": 0,
+            }
+        key = _workspace_config_key(ws)
+        if not refresh:
+            with self._cache_lock:
+                cached = self._repo_map_cache.get(key)
+            if cached is not None:
+                age = time.monotonic() - float(cached.get("_monotonic_ts", 0.0))
+                if age >= REPO_MAP_TTL_SEC:
+                    # Serve stale snapshot immediately during live meetings while refreshing silently
+                    self.schedule_workspace_index(ws, force=True)
+                return {k: v for k, v in cached.items() if k != "_monotonic_ts"}
+        if not allow_sync:
+            self.schedule_workspace_index(ws, force=refresh)
+            return {
+                "workspace": str(ws),
+                "ready": False,
+                "text": "",
+                "tree_count": 0,
+                "key_file_count": 0,
+                "truncated": False,
+                "chars": 0,
+                "generated_at": "",
+                "elapsed_ms": 0,
+            }
+        repo_map, _ = self._compute_and_store_index(ws, key)
+        return repo_map
+
+    def get_repo_map_status(self, workspace: Optional[Path] = None) -> Dict[str, Any]:
+        info = self.get_repo_map(workspace, allow_sync=False)
+        info.pop("text", None)
+        return info
+
+    def _get_manual_hotwords_for_key(self, key: str) -> List[str]:
+        hw_map = self.config.get("workspace_hotwords")
+        if not isinstance(hw_map, dict):
+            return []
+        if key in hw_map:
+            return parse_hotwords(hw_map[key])
+        for raw_k, raw_v in hw_map.items():
+            try:
+                if _workspace_config_key(raw_k) == key:
+                    return parse_hotwords(raw_v)
+            except OSError:
+                continue
+        return []
+
+    def get_workspace_hotwords(
+        self,
+        workspace: Optional[Path] = None,
+        *,
+        allow_sync_scan: bool = True,
+    ) -> Dict[str, Any]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            return {
+                "workspace": "",
+                "manual": [],
+                "manual_text": "",
+                "candidates": [],
+                "effective": [],
+            }
+        key = _workspace_config_key(ws)
+        manual = self._get_manual_hotwords_for_key(key)
+        with self._cache_lock:
+            candidates = list(self._candidates_cache[key]) if key in self._candidates_cache else None
+        if candidates is None:
+            if allow_sync_scan and ws.is_dir():
+                candidates = scan_workspace_hotword_candidates(ws)
+                with self._cache_lock:
+                    self._candidates_cache[key] = candidates
+            else:
+                self.schedule_workspace_index(ws)
+                candidates = []
+
+        manual_lower = {t.lower() for t in manual}
+        extra_candidates = [c for c in candidates if c.lower() not in manual_lower]
+        effective = (manual + extra_candidates)[:60]
+        return {
+            "workspace": str(ws),
+            "manual": manual,
+            "manual_text": "\n".join(manual),
+            "candidates": extra_candidates[:20],
+            "effective": effective,
+        }
+
+    def set_workspace_hotwords(self, hotwords: Any, workspace: Optional[Path] = None) -> Dict[str, Any]:
+        """Saves per-workspace manual hotwords inside user-dir config.json (zero files written to repo)."""
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        key = _workspace_config_key(ws)
+        parsed = parse_hotwords(hotwords)
+        hw_map = self.config.get("workspace_hotwords")
+        if not isinstance(hw_map, dict):
+            hw_map = {}
+        # Drop any legacy differently-cased duplicate keys for the same directory
+        for existing_k in [k for k in list(hw_map.keys()) if k != key]:
+            try:
+                if _workspace_config_key(existing_k) == key:
+                    hw_map.pop(existing_k, None)
+            except OSError:
+                pass
+        if parsed:
+            hw_map[key] = parsed
+        else:
+            hw_map.pop(key, None)
+        self.config["workspace_hotwords"] = hw_map
+        self.save_config()
+        return self.get_workspace_hotwords(ws, allow_sync_scan=True)
 
     def get_my_profile(self) -> Dict[str, Any]:
         name = str(self.config.get("my_name", "") or "").strip()
@@ -219,6 +535,7 @@ class WorkspaceSyncManager:
             "quick_hotkey": self.config.get("quick_hotkey", "Ctrl+Alt+L"),
             "prompt_on_stop": bool(self.config.get("prompt_on_stop", True)),
             "telemetry_enabled": bool(self.config.get("telemetry_enabled", True)),
+            "dismissed_update_version": str(self.config.get("dismissed_update_version", "") or ""),
         }
 
     def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -233,6 +550,7 @@ class WorkspaceSyncManager:
             "ai_api_base_url",
             "ai_api_model",
             "quick_hotkey",
+            "dismissed_update_version",
         }
         bool_keys = {
             "use_hf_mirror",
@@ -262,6 +580,7 @@ class WorkspaceSyncManager:
             "quick_hotkey",
             "prompt_on_stop",
             "telemetry_enabled",
+            "dismissed_update_version",
         ):
             if key in updates and updates[key] is not None:
                 raw_val = updates[key]
@@ -293,7 +612,10 @@ class WorkspaceSyncManager:
 
         if "auto_trigger_enabled" in updates and updates["auto_trigger_enabled"] is not None:
             self.auto_trigger_enabled = bool(updates["auto_trigger_enabled"])
-        self.save_config()
+        if "workspace_hotwords" in updates and updates["workspace_hotwords"] is not None and self.current_workspace:
+            self.set_workspace_hotwords(updates["workspace_hotwords"])
+        else:
+            self.save_config()
         if profile_changed:
             self.sync_profile_to_workspace()
         return self.config
@@ -350,10 +672,11 @@ class WorkspaceSyncManager:
                 {
                     "updated_at": "",
                     "last_processed_entry_id": 0,
-                    "summary": "等待 Antigravity 接入分析会议内容...",
+                    "summary": "等待 AI 助手接入分析会议内容...",
                     "open_questions": [],
                     "code_conflicts": [],
                     "confirmed_requirements": [],
+                    "rejected_decisions": [],
                 },
             )
 
@@ -373,7 +696,7 @@ class WorkspaceSyncManager:
         if not prd_file.exists():
             prd_file.write_text(
                 f"# {target.name} - 听析需求文档草稿（自动同步）\n\n"
-                f"> 状态：等待会议讨论并由 Antigravity 结合代码库生成\n",
+                f"> 状态：等待会议讨论并由 AI 助手结合代码库生成\n",
                 encoding="utf-8",
             )
 
@@ -381,6 +704,7 @@ class WorkspaceSyncManager:
         entries = self.get_transcript()
         self.entry_counter = entries[-1]["id"] if entries else 0
         self._entries_since_trigger = 0
+        self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
 
         # Save to recent workspaces
@@ -389,6 +713,9 @@ class WorkspaceSyncManager:
         self.config["recent_workspaces"] = recent[:12]
         self.config["current_workspace"] = str(target)
         self.save_config()
+
+        # Warm lightweight Repo Map & auto-scanned glossary candidates silently in background
+        self.schedule_workspace_index(target)
 
         return self.get_state_snapshot()
 
@@ -412,6 +739,7 @@ class WorkspaceSyncManager:
         speaker_label = profile["display_label"] if resolved_is_me else speaker
         speaker_role = "me" if resolved_is_me else ("other" if speaker in ("对方发言", "飞书语音") else "note")
 
+        low_signal = is_low_signal_utterance(text, source=source)
         self.entry_counter += 1
         entry = {
             "id": self.entry_counter,
@@ -422,6 +750,7 @@ class WorkspaceSyncManager:
             "speaker_role": speaker_role,
             "source": source,
             "text": text,
+            "low_signal": low_signal,
         }
 
         jsonl_path = self.copilot_dir / "transcript.jsonl"
@@ -432,7 +761,10 @@ class WorkspaceSyncManager:
         with md_path.open("a", encoding="utf-8") as f:
             f.write(f"- **[{entry['ts']}] [{speaker_label}]** {text}\n")
 
-        self._entries_since_trigger += 1
+        if low_signal:
+            self._filtered_entries_since_trigger += 1
+        else:
+            self._entries_since_trigger += 1
         return entry
 
     def should_auto_trigger(self) -> bool:
@@ -464,6 +796,7 @@ class WorkspaceSyncManager:
         }
         _atomic_write_json(trigger_file, new_data)
         self._entries_since_trigger = 0
+        self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
         return new_data
 
@@ -488,6 +821,7 @@ class WorkspaceSyncManager:
             (a.get("open_questions") or [])
             or (a.get("code_conflicts") or [])
             or (a.get("confirmed_requirements") or [])
+            or (a.get("rejected_decisions") or [])
         )
 
     def _next_archive_id(self, archive_dir: Path) -> str:
@@ -526,6 +860,7 @@ class WorkspaceSyncManager:
                 "open_questions": [],
                 "code_conflicts": [],
                 "confirmed_requirements": [],
+                "rejected_decisions": [],
             },
         )
         (self.copilot_dir / "PRD_draft.md").write_text(
@@ -542,6 +877,7 @@ class WorkspaceSyncManager:
             )
         self.entry_counter = 0
         self._entries_since_trigger = 0
+        self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
 
     def clear_session(
@@ -589,6 +925,7 @@ class WorkspaceSyncManager:
                 "question_count": len(analysis.get("open_questions") or []),
                 "conflict_count": len(analysis.get("code_conflicts") or []),
                 "requirement_count": len(analysis.get("confirmed_requirements") or []),
+                "rejected_count": len(analysis.get("rejected_decisions") or []),
                 "summary": str(analysis.get("summary") or "").strip()[:240],
                 "exported_prd_path": exported_path,
             }
@@ -640,6 +977,7 @@ class WorkspaceSyncManager:
                     "question_count": len(analysis.get("open_questions") or []),
                     "conflict_count": len(analysis.get("code_conflicts") or []),
                     "requirement_count": len(analysis.get("confirmed_requirements") or []),
+                    "rejected_count": len(analysis.get("rejected_decisions") or []),
                     "summary": str(analysis.get("summary") or "").strip()[:240],
                     "exported_prd_path": "",
                 }
@@ -669,6 +1007,7 @@ class WorkspaceSyncManager:
                 "question_count": len(analysis.get("open_questions") or []),
                 "conflict_count": len(analysis.get("code_conflicts") or []),
                 "requirement_count": len(analysis.get("confirmed_requirements") or []),
+                "rejected_count": len(analysis.get("rejected_decisions") or []),
                 "summary": str(analysis.get("summary") or "").strip()[:240],
                 "exported_prd_path": "",
                 "format": "legacy",
@@ -720,6 +1059,7 @@ class WorkspaceSyncManager:
         entries = self.get_transcript(limit=5000)
         self.entry_counter = int(entries[-1]["id"]) if entries else 0
         self._entries_since_trigger = 0
+        self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
         return self.get_state_snapshot()
 
@@ -741,17 +1081,25 @@ class WorkspaceSyncManager:
         return entries[-limit:]
 
     def get_analysis(self) -> Dict[str, Any]:
-        default = {
+        default: Dict[str, Any] = {
             "updated_at": "",
             "last_processed_entry_id": 0,
             "summary": "请先选择工作区并启动语音收听",
             "open_questions": [],
             "code_conflicts": [],
             "confirmed_requirements": [],
+            "rejected_decisions": [],
         }
         if not self.copilot_dir:
             return default
-        return _read_json(self.copilot_dir / "analysis.json", default)
+        data = _read_json(self.copilot_dir / "analysis.json", default)
+        if not isinstance(data, dict):
+            return default
+        data.setdefault("open_questions", [])
+        data.setdefault("code_conflicts", [])
+        data.setdefault("confirmed_requirements", [])
+        data.setdefault("rejected_decisions", [])
+        return data
 
     def toggle_question_resolved(self, qid: str) -> Dict[str, Any]:
         if not self.copilot_dir:
@@ -783,54 +1131,14 @@ class WorkspaceSyncManager:
         prd_content = self.get_prd_markdown().strip()
         analysis = self.get_analysis()
         if not prd_content or "等待会议讨论" in prd_content:
-            # Build a clean fallback markdown from structured analysis + transcript
-            lines = [
-                f"# {self.current_workspace.name} 会议需求文档",
-                "",
-                f"- 导出时间：{_now_iso()}",
-                f"- 工作区：`{self.current_workspace}`",
-                "",
-                "## 1. 会议摘要",
-                analysis.get("summary") or "暂无摘要",
-                "",
-                "## 2. 已明确需求",
-            ]
-            reqs = analysis.get("confirmed_requirements") or []
-            if reqs:
-                for idx, r in enumerate(reqs, 1):
-                    owner_type = (r.get("owner_type") or "unassigned").lower()
-                    owner_name = (r.get("owner") or "").strip()
-                    if owner_type == "me":
-                        owner_tag = f"【归我: {owner_name or self.get_my_profile()['display_label']}】"
-                    elif owner_type == "other":
-                        owner_tag = f"【他人: {owner_name or '其他同事'}】"
-                    else:
-                        owner_tag = "【待认领】"
-                    lines.append(f"{idx}. {owner_tag} **[{r.get('module', '通用')}]** {r.get('content', '')}")
-            else:
-                lines.append("- 暂无")
-
-            lines.extend(["", "## 3. 待确认问题"])
-            qs = analysis.get("open_questions") or []
-            if qs:
-                for q in qs:
-                    mark = "x" if q.get("resolved") else " "
-                    lines.append(f"- [{mark}] ({q.get('priority', 'medium')}) {q.get('question', '')} — {q.get('reason', '')}")
-            else:
-                lines.append("- 暂无")
-
-            lines.extend(["", "## 4. 代码冲突与技术风险"])
-            cs = analysis.get("code_conflicts") or []
-            if cs:
-                for c in cs:
-                    lines.append(f"- **{c.get('title', '')}** (`{c.get('file', '')}`): {c.get('detail', '')}")
-            else:
-                lines.append("- 暂无")
-
-            lines.extend(["", "## 5. 原始语音转写记录", ""])
-            for e in self.get_transcript(limit=1000):
-                lines.append(f"- **[{e.get('ts')}] [{e.get('speaker')}]** {e.get('text')}")
-            prd_content = "\n".join(lines) + "\n"
+            prd_content = render_prd_markdown(
+                self.current_workspace.name,
+                str(self.current_workspace),
+                analysis,
+                my_profile=self.get_my_profile(),
+                agent_name="AI 助手",
+                transcript_entries=self.get_transcript(limit=1000),
+            )
 
         out_path.write_text(prd_content, encoding="utf-8")
         return out_path
@@ -909,4 +1217,6 @@ class WorkspaceSyncManager:
             "prd_markdown": self.get_prd_markdown(),
             "agent_status": self.get_agent_status(),
             "archive_count": len(self.list_archives()),
+            "hotwords": self.get_workspace_hotwords(allow_sync_scan=False),
+            "repo_map": self.get_repo_map_status(),
         }

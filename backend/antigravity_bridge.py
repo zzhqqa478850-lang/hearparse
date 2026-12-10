@@ -41,10 +41,35 @@ ANALYSIS_SCHEMA_SNIPPET = """{
       "owner_type": "me",
       "owner": "负责人称呼",
       "owner_reason": "对方点名 / 我方认领 / 匹配岗位职责",
-      "content": "双方已敲定的明确需求"
+      "content": "双方已敲定的明确需求",
+      "related_files": ["src/example.py"],
+      "source_entry_ids": [3, 5]
+    }
+  ],
+  "rejected_decisions": [
+    {
+      "id": "d1",
+      "proposal": "讨论过但最终被否决/放弃的方案",
+      "reason": "否决或暂缓的具体原因",
+      "source_entry_ids": [4, 6]
     }
   ]
 }"""
+
+
+def _format_hotwords_note(hotwords: Dict[str, Any] | None) -> str:
+    if not isinstance(hotwords, dict):
+        return ""
+    manual = [str(x).strip() for x in (hotwords.get("manual") or []) if str(x).strip()][:30]
+    candidates = [str(x).strip() for x in (hotwords.get("candidates") or []) if str(x).strip()][:15]
+    parts: List[str] = []
+    if manual:
+        parts.append(f"核心术语：`{'、'.join(manual)}`")
+    if candidates:
+        parts.append(f"工作区候选词：`{'、'.join(candidates)}`")
+    if not parts:
+        return ""
+    return f"- **项目热词/术语表**（纠偏同音字参考）：{'；'.join(parts)}。\n"
 
 
 def _format_profile_note(my_profile: Dict[str, Any] | None) -> str:
@@ -74,8 +99,10 @@ def _build_self_contained_prompt(
     my_profile: Dict[str, Any] | None = None,
     continuous: bool = True,
     timeout_sec: int = 180,
+    hotwords: Dict[str, Any] | None = None,
 ) -> str:
     prof_line = _format_profile_note(my_profile)
+    hw_line = _format_hotwords_note(hotwords)
     wait_cmd = get_waiter_command(workspace_path, agent_label, timeout_sec=timeout_sec)
     loop_block = (
         f"4. **持续监听循环**：每次写完 `analysis.json` 和 `PRD_draft.md` 后，执行命令等待下一批语音：\n"
@@ -95,12 +122,13 @@ def _build_self_contained_prompt(
         f"### 安全边界与角色规则\n"
         f"- **只读业务代码**：严禁修改工作区内的业务源码，只允许写入 `.meeting-copilot/analysis.json` 和 `.meeting-copilot/PRD_draft.md`。\n"
         f"- **双通道角色**：`[对方发言]` 为对方/需求方（主要需求来源）；`[我]` 或 `[姓名(我)]` 为本人（用于识别主动认领、已口头确认的追问、以及复核本人口头技术判断；若与 `[对方发言]` 同期重复则视为外放回声，以 `[对方发言]` 为准）。\n"
-        f"{prof_line}\n"
+        f"{prof_line}"
+        f"{hw_line}\n"
         f"### 执行步骤\n"
         f"1. 读取 `{workspace_path}\\.meeting-copilot\\session.json`、`live_transcript.md` 和已有 `analysis.json`（保留用户已勾选 `\"resolved\": true` 的问题）。\n"
         f"2. 对照 `{workspace_path}` 里的真实代码文件核查可行性、缺口与冲突。\n"
-        f"3. 将结构化结果写入 `{workspace_path}\\.meeting-copilot\\analysis.json`（UTF-8 纯 JSON），"
-        f"并同步更新 `{workspace_path}\\.meeting-copilot\\PRD_draft.md`（含背景目标、我的待办、他人分工、待认领、待确认问题、技术风险）。\n"
+        f"3. 将结构化结果写入 `{workspace_path}\\.meeting-copilot\\analysis.json`（UTF-8 纯 JSON；讨论后被否决的方案单独写入 `rejected_decisions`，已拍板需求附 `related_files` 与 `source_entry_ids`），"
+        f"并同步更新 `{workspace_path}\\.meeting-copilot\\PRD_draft.md`（含背景进展、最终拍板需求、待确认追问、已否决方案及原因、已知代码冲突风险）。\n"
         f"{loop_block}\n"
         f"### `analysis.json` 必须遵守的格式\n"
         f"```json\n{ANALYSIS_SCHEMA_SNIPPET}\n```"
@@ -119,17 +147,24 @@ class AntigravityBridge:
             "waiter_mode": "exe" if is_frozen() else "python",
         }
 
-    def build_prompt(self, workspace_path: str, my_profile: Dict[str, Any] | None = None) -> str:
+    def build_prompt(
+        self,
+        workspace_path: str,
+        my_profile: Dict[str, Any] | None = None,
+        hotwords: Dict[str, Any] | None = None,
+    ) -> str:
         profile_line = _format_profile_note(my_profile)
+        hw_line = _format_hotwords_note(hotwords)
         wait_cmd = get_waiter_command(workspace_path, "Antigravity")
         return (
             f"请作为「听析 (HearParse)」实时会议需求助手，读取并持续监听工作区 `{workspace_path}` 下的 "
             f"`.meeting-copilot/live_transcript.md` 与 `session.json`。\n"
             f"{profile_line}"
+            f"{hw_line}"
             f"如已安装全局技能 `meeting-copilot`（`~/.agents/skills/meeting-copilot/SKILL.md`），请先阅读；"
             f"然后：\n"
             f"1. 保持只读模式（不要修改业务代码，只更新 `.meeting-copilot/analysis.json` 和 `.meeting-copilot/PRD_draft.md`）；\n"
-            f"2. 结合 `{workspace_path}` 的现有代码，分析会议语音转写，梳理待确认追问清单、代码冲突和已明确需求（标注每条需求的负责人归属 `owner_type`: `me`/`other`/`unassigned`）；\n"
+            f"2. 结合 `{workspace_path}` 的现有代码，分析会议语音转写，梳理待确认追问清单、代码冲突、已明确需求（标注 `owner_type`: `me`/`other`/`unassigned`，附 `related_files` 与 `source_entry_ids`）以及已否决方案 `rejected_decisions`；\n"
             f"3. 每次更新完结果后，启动后台监听命令 `{wait_cmd}` "
             f"等待下一批会议语音或用户点击「立即分析」，实现实时同步。"
         )
@@ -141,6 +176,7 @@ class AntigravityBridge:
         self,
         workspace_path: str,
         my_profile: Dict[str, Any] | None = None,
+        hotwords: Dict[str, Any] | None = None,
     ) -> List[Dict[str, Any]]:
         return [
             {
@@ -151,7 +187,7 @@ class AntigravityBridge:
                 "primary_label": "简短指令（推荐，自动调用全局技能）",
                 "primary_text": self.build_short_command(workspace_path),
                 "secondary_label": "完整提示词",
-                "secondary_text": self.build_prompt(workspace_path, my_profile),
+                "secondary_text": self.build_prompt(workspace_path, my_profile, hotwords=hotwords),
             },
             {
                 "id": "claude_code",
@@ -160,11 +196,11 @@ class AntigravityBridge:
                 "tip": "在目标工作区运行 `claude` 后粘贴下方自包含提示词（内置 180 秒自动续接监听，防命令超时；接入后右上角亮绿灯显示 Claude Code）。",
                 "primary_label": "持续监听提示词（自包含，零配置）",
                 "primary_text": _build_self_contained_prompt(
-                    workspace_path, "Claude Code", my_profile, continuous=True, timeout_sec=180
+                    workspace_path, "Claude Code", my_profile, continuous=True, timeout_sec=180, hotwords=hotwords
                 ),
                 "secondary_label": "单次分析提示词（不阻塞等待，按需触发）",
                 "secondary_text": _build_self_contained_prompt(
-                    workspace_path, "Claude Code", my_profile, continuous=False
+                    workspace_path, "Claude Code", my_profile, continuous=False, hotwords=hotwords
                 ),
             },
             {
@@ -174,11 +210,11 @@ class AntigravityBridge:
                 "tip": "在目标工作区打开 OpenAI Codex CLI 或桌面端粘贴发送；若遇到单条命令超时限制，可改用下方「单次分析提示词」。",
                 "primary_label": "持续监听提示词（自包含，零配置）",
                 "primary_text": _build_self_contained_prompt(
-                    workspace_path, "Codex", my_profile, continuous=True, timeout_sec=180
+                    workspace_path, "Codex", my_profile, continuous=True, timeout_sec=180, hotwords=hotwords
                 ),
                 "secondary_label": "单次分析提示词（适合 codex exec / 按需触发）",
                 "secondary_text": _build_self_contained_prompt(
-                    workspace_path, "Codex", my_profile, continuous=False
+                    workspace_path, "Codex", my_profile, continuous=False, hotwords=hotwords
                 ),
             },
             {
@@ -188,11 +224,11 @@ class AntigravityBridge:
                 "tip": "适用于 Cursor、Windsurf、Cline、Roo Code、Trae 等 IDE Agent。IDE 聊天窗通常不支持后台自动唤醒，推荐使用「单次分析」，需要更新时回一句“继续分析”即可。",
                 "primary_label": "单次分析提示词（IDE 推荐，稳定不卡窗）",
                 "primary_text": _build_self_contained_prompt(
-                    workspace_path, "Cursor", my_profile, continuous=False
+                    workspace_path, "Cursor", my_profile, continuous=False, hotwords=hotwords
                 ),
                 "secondary_label": "持续监听提示词（若客户端支持长终端命令）",
                 "secondary_text": _build_self_contained_prompt(
-                    workspace_path, "Cursor", my_profile, continuous=True, timeout_sec=120
+                    workspace_path, "Cursor", my_profile, continuous=True, timeout_sec=120, hotwords=hotwords
                 ),
             },
             {
@@ -202,11 +238,11 @@ class AntigravityBridge:
                 "tip": "适用于 DeepSeek Harness、OpenCode、Aider 及任何能读写本地文件的桌面端/命令行 AI 助手，不依赖任何特定客户端路径。",
                 "primary_label": "通用持续监听提示词（完全自包含）",
                 "primary_text": _build_self_contained_prompt(
-                    workspace_path, "DeepSeek", my_profile, continuous=True, timeout_sec=180
+                    workspace_path, "DeepSeek", my_profile, continuous=True, timeout_sec=180, hotwords=hotwords
                 ),
                 "secondary_label": "通用单次分析提示词（无需终端也可运行）",
                 "secondary_text": _build_self_contained_prompt(
-                    workspace_path, "DeepSeek", my_profile, continuous=False
+                    workspace_path, "DeepSeek", my_profile, continuous=False, hotwords=hotwords
                 ),
             },
         ]
@@ -216,14 +252,15 @@ class AntigravityBridge:
         workspace_path: str,
         workspace_name: str,
         my_profile: Dict[str, Any] | None = None,
+        hotwords: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
         csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
         project_id = os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
 
-        prompt_text = self.build_prompt(workspace_path, my_profile)
+        prompt_text = self.build_prompt(workspace_path, my_profile, hotwords=hotwords)
         short_cmd = self.build_short_command(workspace_path)
-        guides = self.build_agent_guides(workspace_path, my_profile)
+        guides = self.build_agent_guides(workspace_path, my_profile, hotwords=hotwords)
 
         if not ls_addr or not csrf:
             return {

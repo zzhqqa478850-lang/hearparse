@@ -3,9 +3,9 @@
 window.HEARPARSE_RELEASE = {
   "schema": 1,
   "latest": {
-    "version": "1.0.0",
-    "date": "2026-12-09",
-    "notes": "听析 HearParse v1.0.0",
+    "version": "1.1.0",
+    "date": "2026-12-10",
+    "notes": "听析 HearParse v1.1.0",
     "platforms": {
       "win": {
         "status": "available",
@@ -14,17 +14,17 @@ window.HEARPARSE_RELEASE = {
         "assets": [
           {
             "kind": "setup",
-            "name": "HearParse-1.0.0-win-x64-Setup.exe",
-            "size": 222706452,
-            "sha256": "9d7f041c7dd04141c1970c63396bb5d691c8c7c3d3fdfc50ae77979b83943712",
-            "url": "../release/HearParse-1.0.0-win-x64-Setup.exe"
+            "name": "HearParse-1.1.0-win-x64-Setup.exe",
+            "size": 223505767,
+            "sha256": "0dce4d52267abc44a6222d0ac6456bc19344347b8c0445882dcd9ae72fe29d80",
+            "url": "../release/HearParse-1.1.0-win-x64-Setup.exe"
           },
           {
             "kind": "portable",
-            "name": "HearParse-1.0.0-win-x64-portable.zip",
-            "size": 246380743,
-            "sha256": "939a897f7010ecf4e5c94a32465a386788d5a321a53cf8059c2070ce2c67f3fe",
-            "url": "../release/HearParse-1.0.0-win-x64-portable.zip"
+            "name": "HearParse-1.1.0-win-x64-portable.zip",
+            "size": 247981067,
+            "sha256": "50f69a238c3f2f63db834c3521f2678264ff5f9660a550a513dd28255df1bcfc",
+            "url": "../release/HearParse-1.1.0-win-x64-portable.zip"
           }
         ]
       },

@@ -102,6 +102,21 @@ if not IS_LITE:
 else:
     print("[hearparse.spec] HEARPARSE_LITE=1 -> skipping bundled SenseVoice weights")
 
+# Pre-bundled lightweight Silero VAD ONNX model (~1.7 MB, shipped in both full and lite builds)
+bundled_vad = REPO_ROOT / "bundled_models" / "silero_vad" / "silero_vad.onnx"
+allow_no_vad = os.environ.get("HEARPARSE_ALLOW_NO_VAD", "").strip() in ("1", "true", "TRUE", "yes")
+if bundled_vad.is_file() and bundled_vad.stat().st_size > 0:
+    datas.append((str(bundled_vad), "bundled_models/silero_vad"))
+    print(f"[hearparse.spec] Bundling offline Silero VAD from {bundled_vad}")
+elif not allow_no_vad:
+    raise FileNotFoundError(
+        f"Missing bundled Silero VAD at {bundled_vad}. "
+        "Run `python scripts/prepare_bundled_model.py --model silero_vad` first, "
+        "or set HEARPARSE_ALLOW_NO_VAD=1 to fall back to RMS gating."
+    )
+else:
+    print("[hearparse.spec] HEARPARSE_ALLOW_NO_VAD=1 -> skipping bundled Silero VAD (RMS fallback)")
+
 excludes = [
     "pystray",
     "PIL",

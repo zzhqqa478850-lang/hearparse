@@ -47,6 +47,7 @@ LEGACY_FRONTEND_RX = re.compile(r"^frontend/index\..+\.html$", re.I)
 FILE_MAP = [
     ("docs/PUBLIC_README.md", "README.md"),
     ("docs/PUBLIC_README.md", "docs/PUBLIC_README.md"),
+    ("docs/V1_1_REGRESSION_CHECKLIST.md", "docs/V1_1_REGRESSION_CHECKLIST.md"),
     ("LICENSE", "LICENSE"),
     ("LICENSING.md", "LICENSING.md"),
     ("CLA.md", "CLA.md"),

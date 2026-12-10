@@ -17,6 +17,8 @@ import fnmatch
 import json
 import os
 import re
+import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -65,12 +67,58 @@ BINARY_EXTENSIONS = {
 
 MAX_SEARCH_FILE_BYTES = 512 * 1024
 MAX_READ_FILE_BYTES = 16 * 1024
+MAX_PREVIEW_FILE_BYTES = 32 * 1024
+MAX_PREVIEW_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_READ_LINES = 250
+
+_SENSITIVE_FILE_NAMES = {
+    ".env", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+}
+_SENSITIVE_EXTENSIONS = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
+_FILE_REF_RE = re.compile(
+    r"^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?(?::\d+)?)$",
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_file(path: Path) -> bool:
+    lname = path.name.lower()
+    if lname in _SENSITIVE_FILE_NAMES:
+        return True
+    if lname.startswith(".env.") and not lname.endswith((".example", ".sample", ".template")):
+        return True
+    if path.suffix.lower() in _SENSITIVE_EXTENSIONS:
+        return True
+    return False
+
+
+def parse_file_reference(raw_path: str) -> Tuple[str, Optional[int], Optional[int]]:
+    """Splits optional trailing line hints like `a/b.py:42`, `a/b.py:42-60`, or `a/b.py#L42-L60`."""
+    cleaned = (raw_path or "").strip().strip("`\"'")
+    if not cleaned:
+        return "", None, None
+    m = _FILE_REF_RE.match(cleaned)
+    if not m or not m.group(1).strip():
+        return cleaned, None, None
+    base = m.group(1).strip()
+    s_raw = m.group(2) or m.group(4)
+    e_raw = m.group(3) or m.group(5)
+    s_line = int(s_raw) if s_raw and int(s_raw) > 0 else None
+    e_line = int(e_raw) if e_raw and int(e_raw) > 0 else s_line
+    if s_line is not None and e_line is not None and e_line < s_line:
+        e_line = s_line
+    return base, s_line, e_line
 
 ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["summary", "open_questions", "code_conflicts", "confirmed_requirements"],
+    "required": [
+        "summary",
+        "open_questions",
+        "code_conflicts",
+        "confirmed_requirements",
+        "rejected_decisions",
+    ],
     "properties": {
         "summary": {
             "type": "string",
@@ -116,7 +164,16 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["id", "module", "owner_type", "owner", "owner_reason", "content"],
+                "required": [
+                    "id",
+                    "module",
+                    "owner_type",
+                    "owner",
+                    "owner_reason",
+                    "content",
+                    "related_files",
+                    "source_entry_ids",
+                ],
                 "properties": {
                     "id": {"type": "string"},
                     "module": {"type": "string"},
@@ -124,6 +181,22 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "owner": {"type": "string"},
                     "owner_reason": {"type": "string"},
                     "content": {"type": "string"},
+                    "related_files": {"type": "array", "items": {"type": "string"}},
+                    "source_entry_ids": {"type": "array", "items": {"type": "integer"}},
+                },
+            },
+        },
+        "rejected_decisions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "proposal", "reason", "source_entry_ids"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "proposal": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "source_entry_ids": {"type": "array", "items": {"type": "integer"}},
                 },
             },
         },
@@ -381,10 +454,9 @@ def read_file(
     if _is_likely_binary(target):
         return f"ERROR: 跳过二进制文件: {path}"
 
-    # Block reading secret env files directly
-    lname = target.name.lower()
-    if lname == ".env" or (lname.startswith(".env.") and not lname.endswith((".example", ".sample", ".template"))):
-        return f"ERROR: 出于安全保护跳过敏感环境文件: {path}"
+    # Block reading secret env / private key files directly
+    if _is_sensitive_file(target):
+        return f"ERROR: 出于安全保护跳过敏感文件: {path}"
 
     try:
         raw = target.read_bytes()
@@ -413,6 +485,122 @@ def read_file(
         byte_budget -= len(row.encode("utf-8"))
         out.append(row)
     return "\n".join(out)
+
+
+def read_file_structured(
+    workspace: Path,
+    path: str,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+    *,
+    context_before: int = 18,
+    default_window: int = 140,
+) -> Dict[str, Any]:
+    """Reads a bounded, read-only slice of a UTF-8 workspace file for in-app code preview."""
+    base_path, hl_start, hl_end = parse_file_reference(path)
+    if not base_path:
+        raise ValueError("文件路径不能为空")
+
+    root = workspace.resolve()
+    try:
+        target = _safe_resolve(root, base_path)
+    except ValueError as exc:
+        raise PermissionError(str(exc)) from exc
+
+    if not target.exists():
+        raise FileNotFoundError(f"文件不存在: {base_path}")
+    if not target.is_file():
+        raise ValueError(f"目标不是文件: {base_path}")
+    if _is_sensitive_file(target):
+        raise PermissionError(f"出于安全保护禁止预览敏感文件: {base_path}")
+    if _is_likely_binary(target):
+        raise ValueError(f"不支持预览二进制文件: {base_path}")
+
+    try:
+        st = target.stat()
+    except OSError as exc:
+        raise ValueError(f"无法读取文件信息: {exc}") from exc
+    if st.st_size > MAX_PREVIEW_SOURCE_BYTES:
+        raise ValueError("文件超过 2 MB 预览上限，请在 IDE 中查看")
+
+    try:
+        raw = target.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"读取失败: {exc}") from exc
+    if b"\x00" in raw[:2048]:
+        raise ValueError(f"不支持预览二进制文件: {base_path}")
+
+    all_lines = raw.decode("utf-8", errors="replace").splitlines()
+    total = len(all_lines)
+    rel = target.relative_to(root).as_posix()
+    lang = target.suffix.lower().lstrip(".")
+
+    if total == 0:
+        return {
+            "ok": True,
+            "path": rel,
+            "language": lang,
+            "start_line": 0,
+            "end_line": 0,
+            "total_lines": 0,
+            "highlight_start": None,
+            "highlight_end": None,
+            "truncated": False,
+            "has_prev": False,
+            "has_next": False,
+            "lines": [],
+        }
+
+    if start_line is not None:
+        s = max(1, min(total, int(start_line)))
+    elif hl_start is not None:
+        s = max(1, min(total, hl_start - context_before))
+    else:
+        s = 1
+
+    if end_line is not None:
+        e = int(end_line)
+    else:
+        e = s + default_window - 1
+        if hl_end is not None and hl_end > e:
+            e = min(s + MAX_READ_LINES - 1, hl_end + 10)
+    e = max(s, min(total, s + MAX_READ_LINES - 1, e))
+
+    rows: List[Dict[str, Any]] = []
+    byte_budget = MAX_PREVIEW_FILE_BYTES
+    truncated = False
+    for idx in range(s, e + 1):
+        line_txt = all_lines[idx - 1]
+        if len(line_txt) > 2000:
+            line_txt = line_txt[:2000] + "…"
+        cost = len(line_txt.encode("utf-8")) + 1
+        if rows and cost > byte_budget:
+            truncated = True
+            break
+        byte_budget = max(0, byte_budget - cost)
+        rows.append({"no": idx, "text": line_txt})
+
+    actual_end = rows[-1]["no"] if rows else s
+    if hl_start is not None and hl_start > total:
+        hl_start = None
+        hl_end = None
+    elif hl_end is not None:
+        hl_end = min(total, hl_end)
+
+    return {
+        "ok": True,
+        "path": rel,
+        "language": lang,
+        "start_line": s,
+        "end_line": actual_end,
+        "total_lines": total,
+        "highlight_start": hl_start,
+        "highlight_end": hl_end,
+        "truncated": truncated,
+        "has_prev": s > 1,
+        "has_next": actual_end < total,
+        "lines": rows,
+    }
 
 
 def execute_readonly_tool(workspace: Path, name: str, arguments: Dict[str, Any]) -> str:
@@ -469,11 +657,460 @@ def gather_keyword_context(workspace: Path, transcript_text: str, max_hits: int 
     return "\n\n".join(blocks)
 
 
+_REPO_CONFIG_NAMES = {
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "pipfile",
+    "go.mod",
+    "cargo.toml",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "cmakelists.txt",
+    "makefile",
+    "dockerfile",
+    "wrangler.toml",
+    "wrangler.json",
+    "firebase.json",
+    "vercel.json",
+    "netlify.toml",
+    ".env.example",
+    "readme.md",
+    "version",
+}
+
+_REPO_CONFIG_PATTERNS = (
+    "requirements*.txt",
+    "vite.config.*",
+    "vitest.config.*",
+    "next.config.*",
+    "nuxt.config.*",
+    "webpack.config.*",
+    "tailwind.config.*",
+    "docker-compose*.yml",
+    "docker-compose*.yaml",
+    "openapi*.yml",
+    "openapi*.yaml",
+    "openapi*.json",
+    "swagger*.json",
+)
+
+_REPO_ENTRY_STEMS = {
+    "main",
+    "app",
+    "index",
+    "server",
+    "manage",
+    "wsgi",
+    "asgi",
+    "cli",
+    "program",
+    "bootstrap",
+    "startup",
+}
+
+_REPO_ROUTE_HINTS = (
+    "route",
+    "router",
+    "controller",
+    "handler",
+    "endpoint",
+    "api",
+    "view",
+    "graphql",
+    "grpc",
+    "rpc",
+)
+
+_REPO_MODEL_HINTS = (
+    "model",
+    "schema",
+    "entity",
+    "entities",
+    "migration",
+    "prisma",
+    "dto",
+    "dao",
+    "repository",
+    "store",
+    "types",
+    "interface",
+    "database",
+    "db",
+)
+
+_GENERIC_TOP_DIRS = {
+    "src", "source", "lib", "libs", "app", "apps", "pkg", "packages", "internal",
+    "cmd", "docs", "doc", "test", "tests", "__tests__", "spec", "specs", "scripts",
+    "script", "tools", "tool", "assets", "asset", "static", "public", "resources",
+    "resource", "config", "configs", "conf", "data", "utils", "util", "helper",
+    "helpers", "common", "shared", "core", "base", "types", "components", "pages",
+    "views", "styles", "style", "css", "js", "ts", "images", "image", "img", "icons",
+    "fonts", "tmp", "temp", "logs", "log", "bin", "examples", "example", "demo",
+    "demos", "vendor", "third_party", "installer", "website", "backend", "frontend",
+    "desktop", "server", "client", "mobile", "web", "api",
+}
+
+_GENERIC_HEADING_TERMS = {
+    "readme", "todo", "tbd", "wip", "http", "https", "json", "yaml", "yml", "toml",
+    "xml", "html", "css", "sql", "csv", "txt", "md", "pdf", "png", "jpg", "svg",
+    "api", "url", "uri", "cli", "gui", "sdk", "ide", "os", "cpu", "gpu", "ram",
+    "mit", "gpl", "agpl", "apache", "license", "licensing", "install", "installation",
+    "setup", "usage", "quickstart", "quick start", "getting started", "overview",
+    "introduction", "intro", "features", "feature", "architecture", "roadmap",
+    "changelog", "contributing", "contribution", "security", "faq", "support",
+    "acknowledgments", "acknowledgements", "references", "configuration", "config",
+    "deployment", "deploy", "development", "testing", "tests", "build", "building",
+    "简介", "项目简介", "概述", "介绍", "背景", "目录", "导航", "特性", "核心特性",
+    "功能", "核心功能", "功能介绍", "快速开始", "快速上手", "安装", "安装说明",
+    "环境要求", "使用", "使用方法", "使用说明", "配置", "配置说明", "架构", "目录结构",
+    "项目结构", "开发", "本地开发", "开发指南", "构建", "构建与打包", "打包", "部署",
+    "测试", "路线图", "迭代计划", "更新日志", "常见问题", "贡献", "贡献指南",
+    "安全", "安全说明", "许可证", "开源协议", "协议", "致谢", "联系方式", "支持",
+}
+
+_CODE_EXTS = {
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java",
+    ".kt", ".cs", ".cpp", ".cc", ".c", ".h", ".hpp", ".rb", ".php", ".swift",
+    ".dart", ".vue", ".svelte", ".sql", ".prisma", ".proto", ".graphql", ".gql",
+}
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_HEADING_PREFIX_RE = re.compile(
+    r"^(?:第[一二三四五六七八九十\d]+[章节部分步]\s*|[一二三四五六七八九十]+[、.．]\s*|\d+(?:\.\d+)*[、.．)\s]+)"
+)
+_HEADING_TOKEN_RE = re.compile(r"`([^`]{2,40})`|\b([A-Za-z][A-Za-z0-9_.-]{1,31})\b")
+
+
+def _classify_key_file(rel_posix: str, depth: int) -> Optional[str]:
+    parts = [p.lower() for p in rel_posix.split("/")]
+    fname = parts[-1]
+    stem, ext = os.path.splitext(fname)
+    if depth <= 2:
+        if fname in _REPO_CONFIG_NAMES or any(fnmatch.fnmatch(fname, pat) for pat in _REPO_CONFIG_PATTERNS):
+            return "config"
+    if ext not in _CODE_EXTS:
+        return None
+    dir_tokens = set(re.split(r"[^a-z0-9]+", "/".join(parts[:-1])))
+    if ext in (".sql", ".prisma") or (dir_tokens & set(_REPO_MODEL_HINTS)) or any(h in stem for h in _REPO_MODEL_HINTS):
+        if stem not in ("index", "__init__"):
+            return "models"
+    if ext in (".proto", ".graphql", ".gql") or (dir_tokens & set(_REPO_ROUTE_HINTS)) or any(h in stem for h in _REPO_ROUTE_HINTS):
+        if stem not in ("index", "__init__"):
+            return "routes"
+    if depth <= 3 and stem in _REPO_ENTRY_STEMS:
+        return "entry"
+    return None
+
+
+def build_repo_map(
+    workspace: Path,
+    max_tree_items: int = 120,
+    max_per_dir: int = 20,
+    max_depth: int = 3,
+    max_key_files: int = 44,
+    max_chars: int = 3600,
+) -> Dict[str, Any]:
+    """Builds a compact, bounded repository structure summary cached in memory for prompt injection."""
+    t0 = time.monotonic()
+    try:
+        root = workspace.resolve()
+    except OSError:
+        return {
+            "workspace": str(workspace),
+            "ready": False,
+            "text": "",
+            "tree_count": 0,
+            "key_file_count": 0,
+            "truncated": False,
+            "chars": 0,
+            "generated_at": "",
+            "elapsed_ms": 0,
+        }
+    if not root.is_dir():
+        return {
+            "workspace": str(root),
+            "ready": False,
+            "text": "",
+            "tree_count": 0,
+            "key_file_count": 0,
+            "truncated": False,
+            "chars": 0,
+            "generated_at": "",
+            "elapsed_ms": 0,
+        }
+
+    tree_entries: List[str] = []
+    buckets: Dict[str, List[str]] = {
+        "config": [],
+        "entry": [],
+        "routes": [],
+        "models": [],
+    }
+    bucket_caps = {"config": 12, "entry": 10, "routes": 12, "models": 12}
+    truncated = False
+    visited_nodes = 0
+    max_visited = 1800
+
+    # Breadth-first scan keeps top-level balance so one huge folder cannot starve siblings
+    q: "deque[Tuple[Path, int]]" = deque([(root, 1)])
+    while q and visited_nodes < max_visited:
+        cur, depth = q.popleft()
+        try:
+            children = sorted(cur.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        except OSError:
+            continue
+        shown_here = 0
+        omitted_here = 0
+        for entry in children:
+            visited_nodes += 1
+            if visited_nodes > max_visited:
+                truncated = True
+                break
+            name = entry.name
+            try:
+                is_link = entry.is_symlink()
+                is_dir = entry.is_dir() and not is_link
+            except OSError:
+                continue
+            if is_dir:
+                if _is_ignored_name(name):
+                    continue
+                rel = entry.relative_to(root).as_posix() + "/"
+                if shown_here < max_per_dir and len(tree_entries) < max_tree_items:
+                    tree_entries.append(rel)
+                    shown_here += 1
+                else:
+                    omitted_here += 1
+                    truncated = True
+                if depth < max_depth:
+                    q.append((entry, depth + 1))
+            else:
+                if is_link or name in (".DS_Store", "Thumbs.db"):
+                    continue
+                rel = entry.relative_to(root).as_posix()
+                if shown_here < max_per_dir and len(tree_entries) < max_tree_items:
+                    tree_entries.append(rel)
+                    shown_here += 1
+                else:
+                    omitted_here += 1
+                    truncated = True
+                cat = _classify_key_file(rel, depth)
+                if cat and len(buckets[cat]) < bucket_caps[cat]:
+                    buckets[cat].append(rel)
+        if omitted_here > 0 and len(tree_entries) < max_tree_items:
+            rel_dir = "." if cur == root else cur.relative_to(root).as_posix()
+            tree_entries.append(f"{rel_dir}/... (+{omitted_here} 项)")
+
+    # Sort tree paths lexicographically so directories group cleanly next to their children
+    tree_entries.sort(key=lambda s: (s.count("/") > 1, s.lower()))
+
+    sections: List[str] = []
+    key_labels = (
+        ("config", "关键配置"),
+        ("entry", "入口文件"),
+        ("routes", "路由/接口"),
+        ("models", "模型/Schema"),
+    )
+    key_lines: List[str] = []
+    total_keys = 0
+    for cat, label in key_labels:
+        items = buckets[cat]
+        if not items or total_keys >= max_key_files:
+            continue
+        room = max_key_files - total_keys
+        picked = items[:room]
+        total_keys += len(picked)
+        key_lines.append(f"- {label}: " + ", ".join(f"`{p}`" for p in picked))
+    if key_lines:
+        sections.append("关键文件索引：\n" + "\n".join(key_lines))
+
+    if tree_entries:
+        tree_block = "\n".join(tree_entries)
+        if truncated:
+            tree_block += "\n... (目录摘要已按上限裁剪，必要时可用 list_dir/search_code 下钻)"
+        sections.append(f"目录树摘要（depth≤{max_depth}）：\n```\n{tree_block}\n```")
+    else:
+        sections.append("目录树摘要：(空目录)")
+
+    text = "\n\n".join(sections)
+    if len(text) > max_chars:
+        truncated = True
+        head = text[: max(200, max_chars - 36)].rstrip()
+        if head.count("```") % 2 == 1:
+            head += "\n```"
+        text = head + "\n... (Repo Map 已截断)"
+
+    elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+    return {
+        "workspace": str(root),
+        "ready": True,
+        "text": text,
+        "tree_count": len(tree_entries),
+        "key_file_count": total_keys,
+        "truncated": truncated,
+        "chars": len(text),
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def scan_workspace_hotword_candidates(workspace: Path, limit: int = 24) -> List[str]:
+    """Extracts default domain glossary candidates from top-level folder names and README headings."""
+    try:
+        root = workspace.resolve()
+    except OSError:
+        return []
+    if not root.is_dir():
+        return []
+
+    candidates: List[str] = []
+    seen_lower: set[str] = set()
+
+    def _add(raw_term: str) -> None:
+        if len(candidates) >= limit:
+            return
+        term = raw_term.strip().strip("`\"'“”‘’()（）[]【】:：,，。！？!?.·—-")
+        term = re.sub(r"\s+", " ", term)
+        if len(term) < 2 or len(term) > 36:
+            return
+        low = term.lower()
+        if low in seen_lower or low in _GENERIC_HEADING_TERMS or low in _GENERIC_TOP_DIRS:
+            return
+        if re.fullmatch(r"[\d.vV_-]+", term):
+            return
+        seen_lower.add(low)
+        candidates.append(term)
+
+    # 1. Workspace directory name & non-generic top-level directories
+    _add(root.name)
+    try:
+        for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+            if len(candidates) >= limit:
+                break
+            try:
+                if not entry.is_dir() or entry.is_symlink():
+                    continue
+            except OSError:
+                continue
+            if _is_ignored_name(entry.name):
+                continue
+            _add(entry.name)
+    except OSError:
+        pass
+
+    # 2. Markdown headings (H1-H3) & backticked technical terms from README
+    readme_file: Optional[Path] = None
+    for fname in ("README.md", "readme.md", "README.zh-CN.md", "README_CN.md", "README.zh.md"):
+        cand = root / fname
+        try:
+            if cand.is_file() and not cand.is_symlink():
+                readme_file = cand
+                break
+        except OSError:
+            continue
+
+    if readme_file is not None and len(candidates) < limit:
+        try:
+            with readme_file.open("rb") as fh:
+                raw = fh.read(16 * 1024)
+            text = raw.decode("utf-8", errors="ignore")
+        except OSError:
+            text = ""
+        in_fence = False
+        for line in text.splitlines():
+            ls = line.strip()
+            if ls.startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence or not ls.startswith("#"):
+                continue
+            m = re.match(r"^#{1,3}\s+(.+?)\s*#*$", ls)
+            if not m:
+                continue
+            heading = _MD_LINK_RE.sub(r"\1", m.group(1)).strip()
+            # Pull inline backticked identifiers or ASCII tech tokens first
+            for code_tok, ascii_tok in _HEADING_TOKEN_RE.findall(heading):
+                tok = code_tok or ascii_tok
+                if tok:
+                    _add(tok)
+            plain = heading.replace("`", "")
+            plain = _HEADING_PREFIX_RE.sub("", plain).strip()
+            plain = re.sub(r"^[^\w\u4e00-\u9fff]+", "", plain).strip()
+            for part in re.split(r"[|｜/·：:—–]+", plain):
+                part = part.strip()
+                if 2 <= len(part) <= 18:
+                    _add(part)
+            if len(candidates) >= limit:
+                break
+
+    return candidates[:limit]
+
+
+def _normalize_related_files(raw: Any, limit: int = 8) -> List[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        items = [raw] if raw.strip() else []
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return []
+    out: List[str] = []
+    seen: set[str] = set()
+    for f in items:
+        s = str(f or "").strip().strip("`")
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _normalize_entry_ids(raw: Any, limit: int = 12) -> List[int]:
+    if raw is None or raw == "":
+        return []
+    tokens: List[Any]
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        tokens = [int(raw)]
+    elif isinstance(raw, str):
+        tokens = re.findall(r"\d+", raw)
+    elif isinstance(raw, list):
+        tokens = []
+        for item in raw:
+            if isinstance(item, (int, float)) and not isinstance(item, bool):
+                tokens.append(int(item))
+            elif isinstance(item, str):
+                tokens.extend(re.findall(r"\d+", item))
+    else:
+        return []
+    out: List[int] = []
+    seen: set[int] = set()
+    for t in tokens:
+        try:
+            val = int(t)
+        except (TypeError, ValueError):
+            continue
+        if val > 0 and val not in seen:
+            seen.add(val)
+            out.append(val)
+            if len(out) >= limit:
+                break
+    return out
+
+
 def _looks_like_analysis(obj: Any) -> bool:
     if not isinstance(obj, dict):
         return False
     keys = set(obj.keys())
-    return bool(keys & {"summary", "open_questions", "code_conflicts", "confirmed_requirements"})
+    return bool(keys & {"summary", "open_questions", "code_conflicts", "confirmed_requirements", "rejected_decisions"})
 
 
 def _extract_balanced_json_objects(text: str) -> List[Dict[str, Any]]:
@@ -731,10 +1368,52 @@ def normalize_and_merge_analysis(
                     "owner": owner,
                     "owner_reason": str(r.get("owner_reason") or "").strip(),
                     "content": content,
+                    "related_files": _normalize_related_files(r.get("related_files")),
+                    "source_entry_ids": _normalize_entry_ids(r.get("source_entry_ids")),
                 }
             )
     elif isinstance(prev.get("confirmed_requirements"), list):
-        norm_rs = list(prev["confirmed_requirements"])
+        for r in prev["confirmed_requirements"]:
+            if isinstance(r, dict):
+                item = dict(r)
+                item["related_files"] = _normalize_related_files(item.get("related_files"))
+                item["source_entry_ids"] = _normalize_entry_ids(item.get("source_entry_ids"))
+                norm_rs.append(item)
+
+    raw_rj = candidate.get("rejected_decisions")
+    norm_rj: List[Dict[str, Any]] = []
+    if isinstance(raw_rj, list):
+        for idx, d in enumerate(raw_rj, 1):
+            if not isinstance(d, dict):
+                continue
+            proposal = str(d.get("proposal") or d.get("title") or d.get("content") or "").strip()
+            reason = str(d.get("reason") or d.get("detail") or "").strip()
+            if not (proposal or reason):
+                continue
+            did = str(d.get("id") or f"d{idx}").strip() or f"d{idx}"
+            norm_rj.append(
+                {
+                    "id": did,
+                    "proposal": proposal or reason[:60],
+                    "reason": reason,
+                    "source_entry_ids": _normalize_entry_ids(d.get("source_entry_ids")),
+                }
+            )
+    elif isinstance(prev.get("rejected_decisions"), list):
+        for idx, d in enumerate(prev["rejected_decisions"], 1):
+            if isinstance(d, dict):
+                proposal = str(d.get("proposal") or d.get("title") or d.get("content") or "").strip()
+                reason = str(d.get("reason") or d.get("detail") or "").strip()
+                if not (proposal or reason):
+                    continue
+                norm_rj.append(
+                    {
+                        "id": str(d.get("id") or f"d{idx}").strip() or f"d{idx}",
+                        "proposal": proposal or reason[:60],
+                        "reason": reason,
+                        "source_entry_ids": _normalize_entry_ids(d.get("source_entry_ids")),
+                    }
+                )
 
     summary = str(candidate.get("summary") or "").strip() or str(prev.get("summary") or "").strip()
     cand_eid = 0
@@ -755,7 +1434,28 @@ def normalize_and_merge_analysis(
         "open_questions": norm_qs,
         "code_conflicts": norm_cs,
         "confirmed_requirements": norm_rs,
+        "rejected_decisions": norm_rj,
     }
+
+
+def _format_entry_refs(entry_ids: Any) -> str:
+    ids = _normalize_entry_ids(entry_ids)
+    if not ids:
+        return ""
+    return "原话 " + "、".join(f"#{i}" for i in ids)
+
+
+def _format_req_suffix(r: Dict[str, Any], include_owner_reason: bool = True) -> str:
+    parts: List[str] = []
+    if include_owner_reason and r.get("owner_reason"):
+        parts.append(str(r["owner_reason"]).strip())
+    files = _normalize_related_files(r.get("related_files"))
+    refs = _format_entry_refs(r.get("source_entry_ids"))
+    if refs:
+        parts.append(refs)
+    meta = f" _（{' · '.join(parts)}）_" if parts else ""
+    file_tags = " " + " ".join(f"`{f}`" for f in files) if files else ""
+    return f"{meta}{file_tags}"
 
 
 def render_prd_markdown(
@@ -764,6 +1464,7 @@ def render_prd_markdown(
     analysis: Dict[str, Any],
     my_profile: Optional[Dict[str, Any]] = None,
     agent_name: str = "AI 助手",
+    transcript_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     """Renders a clean structured PRD draft from normalized `analysis.json`."""
     now_str = analysis.get("updated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -771,6 +1472,7 @@ def render_prd_markdown(
     reqs = analysis.get("confirmed_requirements") or []
     qs = analysis.get("open_questions") or []
     cs = analysis.get("code_conflicts") or []
+    rejected = analysis.get("rejected_decisions") or []
 
     me_reqs = [r for r in reqs if r.get("owner_type") == "me"]
     other_reqs = [r for r in reqs if r.get("owner_type") == "other"]
@@ -786,46 +1488,58 @@ def render_prd_markdown(
         "",
         analysis.get("summary") or "暂无摘要。",
         "",
-        f"## 2. 我的待办清单（{my_label}）",
+        "## 2. 最终拍板需求",
+        "",
+        f"### 2.1 我的待办清单（{my_label}）",
         "",
     ]
     if me_reqs:
         for i, r in enumerate(me_reqs, 1):
-            why = f" _（{r['owner_reason']}）_" if r.get("owner_reason") else ""
-            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}{why}")
+            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r)}")
     else:
         lines.append("- 暂未识别到明确指派给我的需求。")
 
-    lines.extend(["", "## 3. 其他成员分工", ""])
+    lines.extend(["", "### 2.2 其他成员分工", ""])
     if other_reqs:
         for i, r in enumerate(other_reqs, 1):
             who = r.get("owner") or "其他同事"
-            why = f" _（{r['owner_reason']}）_" if r.get("owner_reason") else ""
-            lines.append(f"{i}. **{who}** · **[{r.get('module', '通用')}]** {r.get('content', '')}{why}")
+            lines.append(f"{i}. **{who}** · **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r)}")
     else:
         lines.append("- 暂无。")
 
-    lines.extend(["", "## 4. 待认领事项", ""])
+    lines.extend(["", "### 2.3 待认领事项", ""])
     if open_reqs:
         for i, r in enumerate(open_reqs, 1):
-            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}")
+            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r, include_owner_reason=False)}")
     else:
         lines.append("- 暂无。")
 
-    lines.extend(["", "## 5. 待确认问题清单", ""])
+    lines.extend(["", "## 3. 待确认追问（Open Questions）", ""])
     if qs:
         prio_label = {"high": "高", "medium": "中", "low": "低"}
         for q in qs:
             mark = "x" if q.get("resolved") else " "
             pl = prio_label.get(str(q.get("priority", "medium")).lower(), "中")
-            files = q.get("related_files") or []
+            files = _normalize_related_files(q.get("related_files"))
             file_tag = " " + " ".join(f"`{f}`" for f in files) if files else ""
             reason = f" — {q['reason']}" if q.get("reason") else ""
             lines.append(f"- [{mark}] **[{pl}]** {q.get('question', '')}{reason}{file_tag}")
     else:
-        lines.append("- 暂无待确认问题。")
+        lines.append("- 暂无待确认追问。")
 
-    lines.extend(["", "## 6. 代码冲突与技术影响评估", ""])
+    lines.extend(["", "## 4. 已否决方案及原因", ""])
+    if rejected:
+        for i, d in enumerate(rejected, 1):
+            proposal = str(d.get("proposal") or "").strip()
+            reason = str(d.get("reason") or "").strip()
+            refs = _format_entry_refs(d.get("source_entry_ids"))
+            reason_txt = f" — {reason}" if reason else ""
+            ref_txt = f" _（{refs}）_" if refs else ""
+            lines.append(f"{i}. **{proposal}**{reason_txt}{ref_txt}")
+    else:
+        lines.append("- 暂未记录已否决方案。")
+
+    lines.extend(["", "## 5. 已知代码冲突风险", ""])
     if cs:
         sev_label = {"error": "阻塞", "warning": "风险", "info": "提示"}
         for c in cs:
@@ -834,6 +1548,11 @@ def render_prd_markdown(
             lines.append(f"- **[{sl}] {c.get('title', '')}**{ftag}：{c.get('detail', '')}")
     else:
         lines.append("- 暂未发现明显代码冲突。")
+
+    if transcript_entries:
+        lines.extend(["", "## 6. 原始语音转写记录", ""])
+        for e in transcript_entries:
+            lines.append(f"- **[{e.get('ts', '')}] [{e.get('speaker', '')}]** {e.get('text', '')}")
 
     lines.append("")
     return "\n".join(lines)

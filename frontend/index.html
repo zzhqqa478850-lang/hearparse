@@ -50,6 +50,11 @@
       --glass-err-solid: #b81d18;
       --glass-err: rgba(184, 29, 24, .92);
       --scrim-bg: rgba(0, 0, 0, .28);
+      --win-ctl-hover: rgba(0, 0, 0, .06);
+      --win-ctl-active: rgba(0, 0, 0, .105);
+      --win-close-hover: #c42b1c;
+      --win-close-active: #b12416;
+      --win-frame-ring: rgba(0, 0, 0, .10);
 
       /* Ink & Typography Colors (AA >= 4.5:1 on light & dark surfaces) */
       --ink: #1d1d1f;
@@ -160,7 +165,7 @@
       --f-sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
       --f-serif: var(--f-display);
       --f-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
-      --head-h: 48px;
+      --head-h: 46px;
       --z-nav: 20;
       --z-overlay: 90;
       --z-toast: 200;
@@ -210,60 +215,100 @@
       min-width: 0;
     }
 
-    /* ───────── 1. Frosted Parchment Titlebar (macOS / Apple Sub-Nav) ───────── */
-    .titlebar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 0 18px;
-      background: var(--glass-bar-solid);
-      border-bottom: 1px solid var(--line);
-      min-width: 0;
-      z-index: var(--z-nav);
+    /* Subtle crisp window hairline in frameless desktop mode */
+    html.is-desktop:not(.is-maximized) body::after {
+      content: "";
+      position: fixed; inset: 0;
+      pointer-events: none;
+      border: 1px solid var(--win-frame-ring);
+      z-index: 280;
     }
-    .tb-left, .tb-right { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0; }
-    .tb-left { flex-shrink: 1; }
 
+    /* Invisible edge & corner hit targets for smooth frameless window resizing */
+    .win-rz { display: none; position: fixed; z-index: 260; touch-action: none; user-select: none; }
+    html.is-desktop:not(.is-maximized) .win-rz { display: block; }
+    .win-rz[data-dir="n"]  { top: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+    .win-rz[data-dir="s"]  { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+    .win-rz[data-dir="w"]  { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+    .win-rz[data-dir="e"]  { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+    .win-rz[data-dir="nw"] { top: 0; left: 0; width: 9px; height: 9px; cursor: nwse-resize; }
+    .win-rz[data-dir="ne"] { top: 0; right: 0; width: 9px; height: 9px; cursor: nesw-resize; }
+    .win-rz[data-dir="sw"] { bottom: 0; left: 0; width: 9px; height: 9px; cursor: nesw-resize; }
+    .win-rz[data-dir="se"] { bottom: 0; right: 0; width: 9px; height: 9px; cursor: nwse-resize; }
+
+    /* ───────── 1. Unified Integrated Titlebar (Single-Row Chrome + Status Rail) ───────── */
+    .titlebar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      background: var(--glass-bar-solid);
+      border-bottom: 1px solid var(--ring-soft);
+      box-shadow: inset 0 -1px 0 var(--line);
+      min-width: 0;
+      height: var(--head-h);
+      z-index: var(--z-nav);
+      user-select: none;
+    }
+    html.is-desktop .titlebar { padding: 0; }
+    html.is-desktop .tb-left { padding-left: 14px; }
+    .tb-left, .tb-right {
+      display: flex; align-items: center; gap: 6px;
+      min-width: 0; height: 100%;
+    }
+    .tb-left { justify-self: start; }
+    .tb-right { justify-self: end; }
+
+    .tb-brand {
+      display: inline-flex; align-items: center; gap: 8px;
+      min-width: 0; flex: none;
+    }
     .app-squircle {
-      width: 26px; height: 26px; border-radius: 7px; flex: none;
+      width: 23px; height: 23px; border-radius: 6.5px; flex: none;
       background: var(--ink);
       position: relative; display: grid; place-items: center;
-      color: var(--on-dark); font-family: var(--f-display); font-weight: 600; font-size: 13px; line-height: 1;
+      color: var(--on-dark); font-family: var(--f-display); font-weight: 600; font-size: 12px; line-height: 1;
       user-select: none;
     }
     .app-squircle::after {
       content: ""; position: absolute; right: 3px; bottom: 3px;
-      width: 4.5px; height: 4.5px; border-radius: 50%;
+      width: 4px; height: 4px; border-radius: 1px;
       background: var(--primary-on-dark);
     }
-    .brand-name { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; min-width: 0; }
-    .brand-name strong { font-family: var(--f-display); font-size: 16px; font-weight: 600; letter-spacing: -.018em; color: var(--ink); }
-    .brand-name span { font-family: var(--f-display); font-size: 12px; font-weight: 400; color: var(--faint); letter-spacing: -.005em; }
-    .tb-sep { width: 1px; height: 15px; background: var(--hairline); flex: none; }
+    .brand-name { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; min-width: 0; }
+    .brand-name strong { font-family: var(--f-display); font-size: 14px; font-weight: 600; letter-spacing: -.016em; color: var(--ink); }
+    .brand-name span { font-family: var(--f-display); font-size: 11.5px; font-weight: 400; color: var(--faint); letter-spacing: -.004em; }
+    .tb-sep { width: 1px; height: 13px; background: var(--line-strong); opacity: .72; flex: none; margin: 0 3px; }
 
     .ws-pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 30px; padding: 0 10px 0 11px; border-radius: var(--r-pill);
-      background: var(--surface);
-      border: 1px solid var(--line);
-      font-size: 12px; font-weight: 400; color: var(--ink); max-width: 250px; min-width: 0; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 5.5px;
+      height: 28px; padding: 0 8px 0 9px; border-radius: var(--r-sm);
+      background: transparent;
+      border: 1px solid transparent;
+      font-size: 12px; font-weight: 400; color: var(--ink); max-width: 240px; min-width: 0; white-space: nowrap;
       transition: transform .16s var(--spring), background .15s, border-color .15s;
     }
-    .ws-pill:hover { background: var(--surface-pearl); border-color: var(--line-strong); }
-    .ws-pill:active { transform: scale(.95); }
+    .ws-pill:hover { background: var(--win-ctl-hover); border-color: var(--ring-soft); }
+    .ws-pill:active { transform: scale(.96); background: var(--win-ctl-active); }
     .ws-pill .ws-lbl { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ws-pill .ws-lbl.is-empty { color: var(--faint); font-weight: 400; }
-    .ws-pill .ws-ro { font-size: 10.5px; color: var(--faint); flex: none; }
-    .ws-pill svg.i { width: 12.5px; height: 12.5px; color: var(--muted); }
-    .ws-chev { width: 11px; height: 11px; }
+    .ws-pill .ws-ro {
+      font-size: 10px; color: var(--faint); flex: none;
+      padding: 1px 5px; border-radius: var(--r-xs);
+      background: var(--surface-well-deep);
+      line-height: 1.35;
+    }
+    .ws-pill svg.i { width: 13px; height: 13px; color: var(--muted); }
+    .ws-chev { width: 11px; height: 11px; opacity: .72; }
 
     /* Center Pipeline Status Rail — Dynamic Island Spring Pill */
     .pipe-rail {
       position: relative;
+      justify-self: center;
       list-style: none;
       display: inline-flex; align-items: center; gap: 2px;
-      padding: 3px; border-radius: var(--r-pill);
+      padding: 2.5px; border-radius: var(--r-pill);
       background: var(--surface-well-deep);
       border: 1px solid var(--ring-soft);
       overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
@@ -353,32 +398,99 @@
 
     .link-pill {
       display: inline-flex; align-items: center; gap: 5px;
-      height: 26px; padding: 0 10px; border-radius: var(--r-pill);
-      font-size: 11px; font-weight: 600; white-space: nowrap;
-      background: var(--status-ok-soft); color: var(--status-ok);
+      height: 26px; padding: 0 7px; border-radius: var(--r-pill);
+      font-size: 11px; font-weight: 400; white-space: nowrap;
+      background: transparent; color: var(--muted);
       transition: background .2s, color .2s;
     }
-    .link-pill::before { content: ""; width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--status-ok-dot); }
-    .link-pill[data-state="down"] { background: var(--status-live-soft); color: var(--status-live); }
+    .link-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--status-ok-dot); flex: none; }
+    .link-pill[data-state="down"] { padding: 0 9px; font-weight: 600; background: var(--status-live-soft); color: var(--status-live); }
     .link-pill[data-state="down"]::before { background: var(--status-live); animation: blink 1s steps(2) infinite; }
     @keyframes blink { 50% { opacity: .28; } }
 
     .me-pill {
       display: inline-flex; align-items: center; gap: 6px;
-      height: 30px; padding: 0 11px 0 4px; border-radius: var(--r-pill);
-      background: var(--surface);
-      border: 1px solid var(--line);
+      height: 28px; padding: 0 8px 0 4px; border-radius: var(--r-sm);
+      background: transparent;
+      border: 1px solid transparent;
       font-size: 11.5px; font-weight: 400; color: var(--ink-80); white-space: nowrap;
+      max-width: 156px; min-width: 0;
       transition: transform .16s var(--spring), background .15s, border-color .15s;
     }
-    .me-pill:hover { background: var(--surface-pearl); border-color: var(--line-strong); }
-    .me-pill:active { transform: scale(.95); }
+    .me-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-pill:hover { background: var(--win-ctl-hover); border-color: var(--ring-soft); }
+    .me-pill:active { transform: scale(.96); background: var(--win-ctl-active); }
     .me-av {
-      width: 21px; height: 21px; border-radius: var(--r-pill);
+      width: 20px; height: 20px; border-radius: var(--r-pill);
       background: var(--ink);
       color: var(--on-dark); font-size: 10px; font-weight: 600;
       display: grid; place-items: center; flex: none;
     }
+
+    .tb-icon-btn {
+      width: 28px; height: 28px; border-radius: var(--r-sm); flex: none;
+      display: grid; place-items: center; color: var(--muted);
+      transition: background .15s, color .15s, transform .16s var(--spring);
+    }
+    .tb-icon-btn:hover { background: var(--win-ctl-hover); color: var(--ink); }
+    .tb-icon-btn:active { transform: scale(.94); background: var(--win-ctl-active); }
+    .tb-icon-btn.is-active { background: var(--primary-soft); color: var(--primary); }
+    .tb-icon-btn.is-active:hover { background: var(--primary-line); color: var(--primary-hover); }
+    .tb-icon-btn svg.i { width: 15px; height: 15px; }
+    .pin-desktop-only { display: none; }
+    html.is-desktop .pin-desktop-only { display: grid; }
+    .upd-pill {
+      display: inline-flex; align-items: center; gap: 2px;
+      height: 24px; padding: 0 3px 0 8px; border-radius: var(--r-pill);
+      background: var(--primary-tint); border: 1px solid var(--primary-line);
+      color: var(--primary); font-size: 11px; font-weight: 600; white-space: nowrap;
+      flex: none;
+    }
+    .upd-pill[hidden] { display: none; }
+    .upd-pill a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+    .upd-pill a:hover { text-decoration: underline; }
+    .upd-pill button {
+      width: 18px; height: 18px; border-radius: 50%; border: none;
+      background: transparent; color: var(--primary); cursor: pointer;
+      display: grid; place-items: center; font-size: 12px; line-height: 1; opacity: .72;
+    }
+    .upd-pill button:hover { background: var(--primary-soft); opacity: 1; }
+
+    /* Native-proportioned Windows 11 caption controls (visible only inside desktop shell) */
+    .win-ctls {
+      display: none;
+      align-items: stretch;
+      height: 100%;
+      margin-left: 2px;
+      flex: none;
+    }
+    .win-ctls-sep {
+      width: 1px; height: 14px; align-self: center;
+      background: var(--line-strong); opacity: .68;
+      margin-right: 4px; flex: none;
+    }
+    html.is-desktop .win-ctls { display: inline-flex; }
+    .win-btn {
+      width: 44px; height: 100%;
+      display: grid; place-items: center;
+      color: var(--ink-80);
+      background: transparent; border: 0; border-radius: 0;
+      transition: background-color .12s ease, color .12s ease;
+    }
+    .win-btn svg {
+      width: 10px; height: 10px;
+      stroke: currentColor; fill: none; stroke-width: 1.15;
+      stroke-linecap: square; stroke-linejoin: miter;
+      shape-rendering: crispEdges;
+    }
+    .win-btn:hover { background: var(--win-ctl-hover); color: var(--ink); }
+    .win-btn:active { background: var(--win-ctl-active); }
+    .win-btn:focus-visible { outline: 2px solid var(--primary-focus); outline-offset: -2px; }
+    .win-btn.is-close:hover { background: var(--win-close-hover); color: var(--on-dark); }
+    .win-btn.is-close:active { background: var(--win-close-active); color: var(--on-dark); }
+    .win-btn .ico-restore { display: none; }
+    html.is-maximized .win-btn .ico-max { display: none; }
+    html.is-maximized .win-btn .ico-restore { display: block; }
 
     /* ───────── Apple Button & Input Grammar (flat, zero shadow, scale 0.95 active) ───────── */
     .btn {
@@ -936,7 +1048,33 @@
       transition: max-height .28s var(--spring), border-color .22s;
     }
     .mod.mod-conflict:not(.is-empty) { border-color: var(--status-live-line); }
-    .mod.mod-conflict.is-empty { max-height: none; flex-shrink: 0; }
+    .mod.mod-conflict.is-alert-pop { animation: conflictPop 1.4s var(--ease-out); }
+    @keyframes conflictPop {
+      0% { box-shadow: 0 0 0 3px var(--status-live-pulse-hi); border-color: var(--status-live); }
+      100% { box-shadow: 0 0 0 0 var(--status-live-pulse-lo); border-color: var(--status-live-line); }
+    }
+    .mod.mod-conflict.is-empty {
+      max-height: none; flex: 0 0 auto;
+      border-color: var(--status-ok-line);
+      background: var(--status-ok-row);
+    }
+    .mod.mod-conflict.is-empty .mod-head {
+      height: 36px; padding: 0 14px;
+      background: transparent; border-bottom: none;
+    }
+    .mod.mod-conflict.is-empty .mod-title h2 { font-size: 13px; color: var(--status-ok); }
+    .mod.mod-conflict.is-empty .help-dot { display: none; }
+    .mod.mod-conflict.is-empty .c-wrap { display: none; }
+    .c-zero-inline {
+      display: none; align-items: center; gap: 5px;
+      font-size: 11.5px; color: var(--status-ok); white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .c-zero-inline::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none;
+      background: var(--status-ok-dot);
+    }
+    .mod.mod-conflict.is-empty .c-zero-inline { display: inline-flex; }
     .mod.mod-conflict.is-expanded { max-height: 70%; }
     .mod-reqs { flex: 1 0 168px; min-height: 168px; }
 
@@ -1491,6 +1629,255 @@
     .r-mod { font-size: 11px; color: var(--faint); }
     .r-text { font-size: 12.5px; font-weight: 400; line-height: 1.52; color: var(--ink-80); word-break: break-word; }
     .r-why { font-size: 11px; color: var(--faint); line-height: 1.45; }
+    .r-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; }
+    .r-refs .chips { margin-top: 0; }
+    .src-ref-btn {
+      display: inline-flex; align-items: center; height: 21px; padding: 0 7px;
+      border-radius: var(--r-pill); font-family: var(--f-mono); font-size: 10.5px;
+      color: var(--primary); background: var(--primary-tint);
+      border: 1px solid var(--primary-line); cursor: pointer;
+      transition: background .14s, transform .14s var(--spring);
+    }
+    .src-ref-btn:hover { background: var(--primary-soft); }
+    .src-ref-btn:active { transform: scale(.94); }
+
+    /* Default-collapsed Rejected Decisions Group inside Right Column */
+    .rej-box {
+      flex: none;
+      border-top: 1px solid var(--line-soft);
+      background: var(--surface-pearl);
+    }
+    .rej-toggle {
+      width: 100%; height: 34px; padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 11.8px; font-weight: 600; color: var(--muted);
+      background: transparent; cursor: pointer;
+      transition: background .14s, color .14s;
+    }
+    .rej-toggle:hover { background: var(--surface-hover); color: var(--ink); }
+    .rej-toggle-l { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .rej-toggle svg.i { width: 13px; height: 13px; color: var(--faint); transition: transform .22s var(--spring); }
+    .rej-box.is-open .rej-toggle svg.i { transform: rotate(180deg); }
+    .rej-list {
+      max-height: 120px; overflow-y: auto;
+      padding: 2px 12px 10px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .rej-list[hidden] { display: none; }
+    .rej-empty { font-size: 11.2px; color: var(--faint); padding: 4px 2px 2px; line-height: 1.5; }
+    .rej-item {
+      padding: 8px 10px; border-radius: var(--r-sm);
+      background: var(--surface); border: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .rej-item.is-fresh { animation: cFresh 1.6s var(--ease-out); }
+    .rej-head { display: flex; align-items: flex-start; gap: 6px; }
+    .rej-tag {
+      flex: none; margin-top: 1px; padding: 1px 5px; border-radius: var(--r-xs);
+      font-size: 10px; font-weight: 600; color: var(--muted);
+      background: var(--neutral-pill);
+    }
+    .rej-prop { font-size: 12px; font-weight: 600; color: var(--ink-80); line-height: 1.42; word-break: break-word; }
+    .rej-reason { font-size: 11.2px; color: var(--faint); line-height: 1.48; word-break: break-word; }
+
+    /* Quiet Ready Guide (collapses duplicate buttons once workspace + AI are configured) */
+    .guide-ready {
+      margin: 18px 8px; padding: 14px 16px; border-radius: var(--r-md);
+      background: var(--surface-pearl); border: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .guide-ready-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .guide-ready-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--ink);
+    }
+    .guide-ready-badge::before {
+      content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none;
+      background: var(--status-ok-dot);
+    }
+    .guide-ready p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.58; }
+    .guide-ready details summary {
+      font-size: 11.2px; color: var(--primary); cursor: pointer; user-select: none;
+      list-style: none; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .guide-ready details summary::-webkit-details-marker { display: none; }
+    .guide-ready details ol {
+      margin: 8px 0 0; padding-left: 18px;
+      font-size: 11.5px; color: var(--faint); line-height: 1.65;
+    }
+
+    /* Settings: Project Hotwords & Repo Map Cache */
+    .hw-textarea {
+      width: 100%; min-height: 76px; max-height: 150px; resize: vertical;
+      padding: 8px 10px; border-radius: var(--r-sm);
+      border: 1px solid var(--line-strong); background: var(--surface);
+      font-family: var(--f-sans); font-size: 12px; line-height: 1.5; color: var(--ink);
+    }
+    .hw-textarea:focus { outline: none; border-color: var(--primary-focus); box-shadow: 0 0 0 3px var(--primary-ring); }
+    .hw-cands { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+    .hw-cand {
+      display: inline-flex; align-items: center; gap: 3px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-pill);
+      font-size: 11px; color: var(--muted); background: var(--surface-well);
+      border: 1px solid var(--line); cursor: pointer;
+      transition: background .14s, color .14s, border-color .14s;
+    }
+    .hw-cand:hover { background: var(--primary-tint); color: var(--primary); border-color: var(--primary-line); }
+    .hw-row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+    /* Read-Only Code Preview Drawer */
+    #codeDrawer .drawer { width: min(760px, 100%); }
+    .code-meta-bar {
+      display: flex; align-items: center; gap: 8px; min-width: 0;
+    }
+    .code-meta-path {
+      font-family: var(--f-mono); font-size: 12.2px; font-weight: 600; color: var(--ink);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .code-view-wrap { padding: 0 !important; background: var(--surface-pearl); }
+    .code-table {
+      width: 100%; border-collapse: collapse;
+      font-family: var(--f-mono); font-size: 12px; line-height: 1.62;
+      tab-size: 4;
+    }
+    .code-table td { vertical-align: top; padding: 0 12px; }
+    .code-table td.ln {
+      width: 1%; min-width: 44px; text-align: right; user-select: none;
+      color: var(--faint); background: var(--surface-well);
+      border-right: 1px solid var(--line-soft); padding: 0 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .code-table td.lc {
+      white-space: pre-wrap; word-break: break-word; color: var(--ink-80);
+    }
+    .code-table tr.is-hl td.ln {
+      background: var(--primary-line); color: var(--primary); font-weight: 600;
+    }
+    .code-table tr.is-hl td.lc {
+      background: var(--primary-tint);
+    }
+    .code-pager { display: inline-flex; align-items: center; gap: 6px; }
+    .code-state-box {
+      padding: 40px 24px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.65;
+    }
+    .code-state-box.is-err { color: var(--status-live); }
+
+    /* Compact Side Mode Strip & Single-Column Tabs */
+    .compact-strip, .compact-tabs { display: none; }
+    .compact-strip {
+      align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; margin: 6px 10px 0;
+      border-radius: var(--r-pill);
+      background: var(--glass-dark-solid); color: var(--on-dark);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
+      min-height: 36px;
+    }
+    .cs-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; }
+    .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-idle); flex: none; }
+    .compact-strip.is-live .cs-dot { background: var(--status-live-dot); animation: blink 1.1s infinite; }
+    .cs-timer { font-family: var(--f-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .cs-ag { font-size: 11px; color: var(--on-dark-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cs-actions { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+    .cs-btn {
+      height: 25px; padding: 0 9px; border-radius: var(--r-pill);
+      font-size: 11px; font-weight: 600; color: var(--on-dark);
+      background: var(--white-well); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+      transition: background .14s;
+    }
+    .cs-btn:hover { background: var(--white-well-live); }
+    .cs-btn.is-primary { background: var(--primary); color: var(--on-primary); }
+    .cs-btn.is-primary:hover { background: var(--primary-hover); }
+    .cs-btn.is-live { background: var(--status-live); color: var(--on-dark); }
+    .cs-btn svg.i { width: 12px; height: 12px; }
+
+    .compact-tabs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px; padding: 3px; margin: 7px 10px 6px;
+      border-radius: var(--r-pill);
+      background: var(--surface-well-deep);
+      border: 1px solid var(--ring-soft);
+    }
+    .ctab-btn {
+      position: relative; height: 30px; padding: 0 6px;
+      border-radius: var(--r-pill);
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      font-size: 11.8px; font-weight: 600; color: var(--muted);
+      background: transparent; cursor: pointer; white-space: nowrap;
+      transition: background .16s, color .16s, box-shadow .16s;
+    }
+    .ctab-btn[aria-selected="true"] {
+      background: var(--surface); color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .09);
+    }
+    .ctab-cnt {
+      font-family: var(--f-mono); font-size: 10px; font-weight: 500;
+      padding: 0 4.5px; border-radius: var(--r-pill);
+      background: var(--neutral-pill); color: var(--faint);
+    }
+    .ctab-btn[aria-selected="true"] .ctab-cnt { color: var(--ink-80); }
+    .ctab-btn.has-alert-p0 { color: var(--status-warn); background: var(--status-warn-soft); }
+    .ctab-btn.has-alert-err { color: var(--status-live); background: var(--status-live-soft); }
+    .ctab-dot {
+      display: none; position: absolute; top: 4px; right: 7px;
+      width: 6px; height: 6px; border-radius: 50%;
+    }
+    .ctab-btn.has-alert-p0 .ctab-dot { display: block; background: var(--status-warn-dot); animation: blink 1.4s infinite; }
+    .ctab-btn.has-alert-err .ctab-dot { display: block; background: var(--status-live-dot); animation: blink 1.1s infinite; }
+
+    /* Compact Side Mode layout rules (explicit toggle via html.is-compact) */
+    html.is-compact body { overflow: hidden; background: var(--canvas); }
+    html.is-compact .app {
+      height: 100vh; height: 100dvh; min-height: 0;
+      grid-template-rows: var(--head-h) auto auto minmax(0, 1fr);
+    }
+    html.is-compact:not(.is-desktop) .app {
+      max-width: 430px; margin: 0 auto;
+      border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+      box-shadow: var(--shadow-overlay);
+    }
+    html.is-compact .titlebar {
+      display: flex; align-items: center; justify-content: space-between;
+      height: var(--head-h); padding: 0 8px; gap: 6px; flex-wrap: nowrap;
+    }
+    html.is-compact.is-desktop .titlebar { padding: 0; }
+    html.is-compact.is-desktop .tb-left { padding-left: 10px; }
+    html.is-compact .tb-left { flex: 1 1 auto; min-width: 0; gap: 5px; }
+    html.is-compact .tb-right { flex: 0 0 auto; gap: 2px; }
+    html.is-compact .pipe-rail,
+    html.is-compact .brand-name,
+    html.is-compact .tb-sep,
+    html.is-compact .link-pill,
+    html.is-compact .upd-pill,
+    html.is-compact .me-pill,
+    html.is-compact .ws-pill .ws-ro { display: none; }
+    html.is-compact .ws-pill { max-width: 100%; padding: 0 6px; font-size: 11.8px; }
+    html.is-compact.is-desktop .win-btn { width: 34px; }
+    html.is-compact #deckStage { display: none; }
+    html.is-compact .compact-strip { display: flex; }
+    html.is-compact .compact-tabs { display: grid; }
+    html.is-compact .columns {
+      display: flex; flex-direction: column;
+      padding: 0 10px 10px; gap: 0; min-height: 0; flex: 1;
+    }
+    html.is-compact .col-right { display: contents; }
+    html.is-compact [data-cpanel] { display: none; flex: 1 1 auto; min-height: 0; max-height: none; border-radius: var(--r-md); }
+    html.is-compact .columns[data-ctab="questions"] [data-cpanel="questions"],
+    html.is-compact .columns[data-ctab="conflicts"] [data-cpanel="conflicts"],
+    html.is-compact .columns[data-ctab="reqs"] [data-cpanel="reqs"],
+    html.is-compact .columns[data-ctab="transcript"] [data-cpanel="transcript"] { display: flex; }
+    html.is-compact .mod.mod-conflict.is-empty { background: var(--surface); border-color: var(--line); }
+    html.is-compact .mod.mod-conflict.is-empty .mod-head { height: 42px; border-bottom: 1px solid var(--line-soft); }
+    html.is-compact .mod.mod-conflict.is-empty .mod-title h2 { font-size: 14px; color: var(--ink); }
+    html.is-compact .mod.mod-conflict.is-empty .c-zero-inline { display: none; }
+    html.is-compact .mod.mod-conflict.is-empty .c-wrap { display: flex; }
+    html.is-compact .mod-head { height: 42px; padding: 0 13px; }
+    html.is-compact .kpi-band { padding: 11px 13px; }
+    html.is-compact .q-scroll,
+    html.is-compact .c-scroll,
+    html.is-compact .r-scroll { padding: 10px 11px 12px; }
+    html.is-compact .drawer-scrim { padding: 0; }
+    html.is-compact .drawer { width: 100%; border-radius: 0; }
 
     .mod-foot {
       display: flex; align-items: center; gap: 8px;
@@ -1924,11 +2311,24 @@
       .columns { grid-template-columns: minmax(0, 35%) minmax(0, 1fr) minmax(0, 31%); }
       .brand-name span, .scope-mode-tag { display: none; }
     }
+    @media (max-width: 1120px) {
+      .upd-pill { display: none; }
+      .link-pill[data-state="ok"] { font-size: 0; gap: 0; padding: 0 6px; }
+      .ws-pill { max-width: 170px; }
+      .ws-pill .ws-ro { display: none; }
+    }
     @media (max-width: 1020px) {
       body { overflow-y: auto; overflow-x: clip; }
       .app { height: auto; min-height: 100vh; min-height: 100dvh; grid-template-rows: auto auto auto; }
-      .titlebar { position: sticky; top: 0; flex-wrap: wrap; padding: 8px 14px; gap: 8px; }
-      .pipe-rail { order: 3; flex-basis: 100%; justify-content: space-between; }
+      html:not(.is-desktop) .titlebar { position: sticky; top: 0; display: flex; flex-wrap: wrap; height: auto; padding: 8px 14px; gap: 8px; }
+      html:not(.is-desktop) .pipe-rail { order: 3; flex-basis: 100%; justify-content: space-between; }
+      html.is-desktop .titlebar { position: sticky; top: 0; gap: 8px; padding: 0; }
+      html.is-desktop .tb-left { gap: 4px; padding-left: 10px; }
+      html.is-desktop .ws-pill { max-width: 132px; padding: 0 6px; }
+      html.is-desktop #mePillLabel { display: none; }
+      html.is-desktop .me-pill { width: 28px; padding: 0; justify-content: center; }
+      html.is-desktop .p-node { padding: 0 7px; font-size: 11px; }
+      html.is-desktop .win-btn { width: 40px; }
       .deck { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: 760px; }
       .app.is-docked .deck { max-height: 0; }
       .mini-island-anchor { transform: none; }
@@ -1962,6 +2362,45 @@
       .drawer-body { padding: 18px; }
       .btn-icon { width: 38px; height: 38px; }
       .patch-foot .btn, .mod-foot .btn { min-height: 38px; padding: 0 10px; font-size: 11.5px; }
+    }
+    @media (max-width: 480px) {
+      body { overflow: hidden; }
+      .app {
+        height: 100vh; height: 100dvh; min-height: 0;
+        grid-template-rows: var(--head-h) auto auto minmax(0, 1fr);
+      }
+      .titlebar, html:not(.is-desktop) .titlebar, html.is-desktop .titlebar {
+        display: flex; align-items: center; justify-content: space-between;
+        height: var(--head-h); padding: 0 8px; gap: 6px; flex-wrap: nowrap;
+      }
+      html.is-desktop .titlebar { padding: 0; }
+      html.is-desktop .tb-left { padding-left: 10px; }
+      .tb-left { flex: 1 1 auto; min-width: 0; gap: 5px; }
+      .tb-right { flex: 0 0 auto; gap: 2px; }
+      .pipe-rail, .brand-name, .tb-sep, .link-pill, .me-pill, .ws-pill .ws-ro { display: none; }
+      .ws-pill { max-width: 100%; padding: 0 6px; font-size: 11.8px; }
+      html.is-desktop .win-btn { width: 34px; }
+      #deckStage { display: none; }
+      .compact-strip { display: flex; }
+      .compact-tabs { display: grid; }
+      .columns {
+        display: flex; flex-direction: column;
+        padding: 0 10px 10px; gap: 0; min-height: 0; flex: 1;
+      }
+      .col-right { display: contents; }
+      [data-cpanel] { display: none; flex: 1 1 auto; min-height: 0; max-height: none; border-radius: var(--r-md); }
+      .columns[data-ctab="questions"] [data-cpanel="questions"],
+      .columns[data-ctab="conflicts"] [data-cpanel="conflicts"],
+      .columns[data-ctab="reqs"] [data-cpanel="reqs"],
+      .columns[data-ctab="transcript"] [data-cpanel="transcript"] { display: flex; }
+      .mod.mod-conflict.is-empty { background: var(--surface); border-color: var(--line); }
+      .mod.mod-conflict.is-empty .mod-head { height: 42px; border-bottom: 1px solid var(--line-soft); }
+      .mod.mod-conflict.is-empty .mod-title h2 { font-size: 14px; color: var(--ink); }
+      .mod.mod-conflict.is-empty .c-zero-inline { display: none; }
+      .mod.mod-conflict.is-empty .c-wrap { display: flex; }
+      .mod-head { height: 42px; padding: 0 13px; }
+      .kpi-band { padding: 11px 13px; }
+      .q-scroll, .c-scroll, .r-scroll { padding: 10px 11px 12px; }
     }
     @media (max-width: 390px) {
       .tb-sep, .link-pill { display: none; }
@@ -2045,18 +2484,39 @@
       <symbol id="i-ar" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
       <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M15 4.5 19.5 9l-3 1.5-2.5 2.5.5 4-2 2-3.5-3.5L4.5 20l4.5-4.5-3.5-3.5 2-2 4 .5 2.5-2.5z"/></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     </defs>
   </svg>
 
+  <script>
+    if (location.search.indexOf("desktop=1") !== -1 || typeof window.pywebview !== "undefined") {
+      document.documentElement.classList.add("is-desktop");
+    }
+  </script>
+
+  <!-- Frameless Desktop Edge Resize Strips -->
+  <div class="win-rz" data-dir="n" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="s" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="w" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="e" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="nw" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="ne" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="sw" aria-hidden="true"></div>
+  <div class="win-rz" data-dir="se" aria-hidden="true"></div>
+
   <a class="skip-link" href="#mainWorkspace">跳到工作区内容</a>
 
   <div class="app">
-    <!-- ───────── 1. Frosted Parchment Titlebar ───────── -->
-    <header class="titlebar">
+    <!-- ───────── 1. Unified Integrated Titlebar ───────── -->
+    <header class="titlebar" id="appTitlebar">
       <div class="tb-left">
-        <div class="app-squircle" aria-hidden="true">听</div>
-        <h1 class="brand-name"><strong>听析</strong><span>HearParse</span></h1>
+        <div class="tb-brand">
+          <div class="app-squircle" aria-hidden="true">听</div>
+          <h1 class="brand-name"><strong>听析</strong><span>HearParse</span></h1>
+        </div>
         <span class="tb-sep" aria-hidden="true"></span>
         <button class="ws-pill" type="button" id="btnWsPill" onclick="openSettingsModal('ws')" title="切换项目工作区">
           <svg class="i"><use href="#i-folder"/></svg>
@@ -2075,11 +2535,37 @@
       </ol>
 
       <div class="tb-right">
-        <span class="link-pill" id="linkState" data-state="ok" role="status">本地服务</span>
+        <span class="upd-pill" id="updatePill" hidden>
+          <a id="updateLink" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest" target="_blank" rel="noopener noreferrer" title="前往 GitHub Releases 查看新版本">新版本</a>
+          <button type="button" onclick="dismissUpdateBanner(event)" aria-label="忽略此版本提醒" title="忽略此版本">×</button>
+        </span>
+        <span class="link-pill" id="linkState" data-state="ok" role="status" title="本地服务连接正常">本地服务</span>
         <button class="me-pill" type="button" onclick="openSettingsModal('profile')" title="设置我在会议中的姓名、别名与岗位职责">
           <span class="me-av" id="meAvatar">我</span>
           <span id="mePillLabel">设置身份</span>
         </button>
+        <button class="tb-icon-btn" id="btnCompactMode" type="button" onclick="toggleCompactMode()" aria-label="贴边伴随模式" aria-pressed="false" title="切换贴边伴随模式（窄屏单栏）">
+          <svg class="i"><use href="#i-sidebar"/></svg>
+        </button>
+        <button class="tb-icon-btn pin-desktop-only" id="btnPinTop" type="button" onclick="togglePinTop()" aria-label="窗口置顶" aria-pressed="false" title="切换窗口置顶">
+          <svg class="i"><use href="#i-pin"/></svg>
+        </button>
+        <button class="tb-icon-btn" type="button" onclick="openSettingsModal('audio')" aria-label="控制台设置" title="控制台设置">
+          <svg class="i"><use href="#i-gear"/></svg>
+        </button>
+        <div class="win-ctls" role="group" aria-label="窗口控制">
+          <span class="win-ctls-sep" aria-hidden="true"></span>
+          <button class="win-btn" id="btnWinMin" type="button" aria-label="最小化" title="最小化">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><line x1="0" y1="5" x2="10" y2="5"/></svg>
+          </button>
+          <button class="win-btn" id="btnWinMax" type="button" aria-label="最大化" title="最大化">
+            <svg class="ico-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
+            <svg class="ico-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V0.5H9.5V7.5H7.5"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
+          </button>
+          <button class="win-btn is-close" id="btnWinClose" type="button" aria-label="关闭窗口" title="关闭（最小化到托盘）">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><line x1="0.8" y1="0.8" x2="9.2" y2="9.2" shape-rendering="geometricPrecision"/><line x1="9.2" y1="0.8" x2="0.8" y2="9.2" shape-rendering="geometricPrecision"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -2229,10 +2715,29 @@
     </section>
     </div>
 
+    <!-- ───────── 2b. Compact Side Mode Mini Island & Tabs ───────── -->
+    <div class="compact-strip" id="compactStrip" aria-label="伴随模式快捷控制">
+      <div class="cs-left">
+        <span class="cs-dot" aria-hidden="true"></span>
+        <span class="cs-timer" id="compactTimer">00:00</span>
+        <span class="cs-ag" id="compactAgentText">待命</span>
+      </div>
+      <div class="cs-actions">
+        <button class="cs-btn is-primary" id="btnCompactListen" type="button" onclick="toggleAudio()">开始</button>
+        <button class="cs-btn" type="button" onclick="triggerAnalysis()" title="立即分析当前会议" aria-label="立即分析"><svg class="i"><use href="#i-bolt"/></svg></button>
+      </div>
+    </div>
+    <nav class="compact-tabs" id="compactTabs" role="tablist" aria-label="伴随模式面板切换">
+      <button class="ctab-btn" type="button" role="tab" data-ctab="questions" aria-selected="true">追问<span class="ctab-cnt" id="ctCntQ">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
+      <button class="ctab-btn" type="button" role="tab" data-ctab="conflicts" aria-selected="false">冲突<span class="ctab-cnt" id="ctCntC">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
+      <button class="ctab-btn" type="button" role="tab" data-ctab="reqs" aria-selected="false">需求<span class="ctab-cnt" id="ctCntR">0</span></button>
+      <button class="ctab-btn" type="button" role="tab" data-ctab="transcript" aria-selected="false">语音<span class="ctab-cnt" id="ctCntT">0</span></button>
+    </nav>
+
     <!-- ───────── 3. Lower 3-Column Parallel Floating Modules ───────── -->
-    <main class="columns" id="mainWorkspace" tabindex="-1">
+    <main class="columns" id="mainWorkspace" data-ctab="questions" tabindex="-1">
       <!-- Module 01: Live Transcript -->
-      <section class="mod" aria-labelledby="hTx">
+      <section class="mod" id="modTranscript" data-cpanel="transcript" aria-labelledby="hTx">
         <div class="mod-head">
           <div class="mod-title">
             <h2 id="hTx">实时语音流</h2>
@@ -2294,7 +2799,7 @@
       </section>
 
       <!-- Module 02: Open Questions (Primary Focus) -->
-      <section class="mod" aria-labelledby="hQ">
+      <section class="mod" id="modQuestions" data-cpanel="questions" aria-labelledby="hQ">
         <div class="mod-head">
           <div class="mod-title">
             <h2 id="hQ">待确认追问</h2>
@@ -2331,10 +2836,11 @@
       <!-- Column 03: Two Separated Floating Modules -->
       <div class="col-right">
         <!-- Module 03: Code Conflicts -->
-        <section class="mod mod-conflict is-empty" id="modConflict" aria-labelledby="hC">
+        <section class="mod mod-conflict is-empty" id="modConflict" data-cpanel="conflicts" aria-labelledby="hC">
           <div class="mod-head">
             <div class="mod-title">
               <h2 id="hC">代码冲突</h2>
+              <span class="c-zero-inline" id="conflictZeroHint">无冲突风险</span>
               <button class="help-dot" type="button" data-help="conflicts" aria-label="查看「代码冲突」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
             </div>
             <div class="mod-head-r">
@@ -2354,7 +2860,7 @@
         </section>
 
         <!-- Module 04: Confirmed Requirements -->
-        <section class="mod mod-reqs" aria-labelledby="hR">
+        <section class="mod mod-reqs" id="modReqs" data-cpanel="reqs" aria-labelledby="hR">
           <div class="mod-head">
             <div class="mod-title">
               <h2 id="hR">已明确需求</h2>
@@ -2374,6 +2880,17 @@
           </div>
 
           <div class="r-scroll" id="reqsList"></div>
+
+          <div class="rej-box" id="rejSection">
+            <button class="rej-toggle" id="btnRejToggle" type="button" aria-expanded="false" aria-controls="rejectedList" onclick="toggleRejectedSection()">
+              <span class="rej-toggle-l">
+                <span>已否决方案</span>
+                <span class="pill round neutral mono" id="cntRejected">0</span>
+              </span>
+              <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
+            </button>
+            <div class="rej-list" id="rejectedList" hidden></div>
+          </div>
 
           <div class="mod-foot">
             <button class="btn" type="button" onclick="openPrdDrawer()"><svg class="i"><use href="#i-doc"/></svg>预览 PRD</button>
@@ -2411,6 +2928,31 @@
     </aside>
   </div>
 
+  <!-- ───────── Read-Only Source File Preview Drawer ───────── -->
+  <div class="scrim drawer-scrim" id="codeDrawer" onclick="if(event.target===this) closeCodePreview()" aria-hidden="true">
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="codeDrawerTitle">
+      <div class="drawer-head">
+        <div class="code-meta-bar">
+          <span class="pill neutral">只读</span>
+          <h3 class="code-meta-path" id="codeDrawerTitle">源码预览</h3>
+        </div>
+        <div class="drawer-hr">
+          <button class="btn btn-sm" type="button" onclick="copyCodePreviewPath()"><svg class="i"><use href="#i-copy"/></svg>路径</button>
+          <button class="btn btn-sm" id="btnCopyCodeSnippet" type="button" onclick="copyCodePreviewText()">复制片段</button>
+          <button class="btn btn-icon" id="codeCloseBtn" type="button" onclick="closeCodePreview()" aria-label="关闭源码预览"><svg class="i"><use href="#i-x"/></svg></button>
+        </div>
+      </div>
+      <div class="drawer-body code-view-wrap" id="codeDrawerBody"></div>
+      <div class="drawer-foot">
+        <span class="mono" id="codeRangeFoot">Esc 关闭预览</span>
+        <div class="code-pager">
+          <button class="btn btn-sm" id="btnCodePrev" type="button" onclick="stepCodePreview(-1)" hidden>上一页</button>
+          <button class="btn btn-sm" id="btnCodeNext" type="button" onclick="stepCodePreview(1)" hidden>下一页</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
   <!-- ───────── Frosted Settings Modal (Workspace / Audio & ASR / Profile) ───────── -->
   <div class="scrim" id="settingsModal" onclick="if(event.target===this) closeSettingsModal()" aria-hidden="true">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -2441,6 +2983,33 @@
             <datalist id="recentWs"></datalist>
             <button class="btn" type="button" onclick="browseWorkspace()"><svg class="i"><use href="#i-folder"/></svg>选择文件夹</button>
             <button class="btn btn-dark" type="button" onclick="selectWorkspaceFromInput()">切换</button>
+          </div>
+        </div>
+        <div class="field-card">
+          <div class="hw-row-between">
+            <label class="modal-label" for="hotwordsInput" style="margin:0">项目热词 / 术语表（纠偏同音字与缩写）</label>
+            <span class="hint" id="hotwordsCountHint" style="margin:0">0 项自定义</span>
+          </div>
+          <textarea class="hw-textarea" id="hotwordsInput" placeholder="每行或用逗号/顿号分隔核心表名、服务名、产品黑话与团队人名，例如：&#10;Silero VAD、t_order_ledger、LedgerSync、张三"></textarea>
+          <div class="hw-row-between">
+            <span class="hint" style="margin:0">按工作区保存在本机用户配置 config.json 中，不会在业务仓库新增文件。</span>
+            <span style="display:inline-flex;gap:6px;flex:none">
+              <button class="btn btn-sm" id="btnClearHotwords" type="button" onclick="clearWorkspaceHotwords()">清空</button>
+              <button class="btn btn-sm btn-dark" id="btnSaveHotwords" type="button" onclick="saveWorkspaceHotwords()">保存热词</button>
+            </span>
+          </div>
+          <div id="hotwordCandWrap" hidden>
+            <span class="hint" style="display:block;margin:2px 0 4px">自动扫描候选词（来自顶级目录与 README 标题，已自动参考；点击可加入上方固定列表）：</span>
+            <div class="hw-cands" id="hotwordCandList"></div>
+          </div>
+        </div>
+        <div class="field-card">
+          <div class="hw-row-between">
+            <div style="min-width:0">
+              <span class="modal-label" style="margin:0;display:block">Repo Map 内存索引缓存</span>
+              <span class="hint mono" id="repoMapMeta" style="margin:2px 0 0;display:block">选择工作区后后台静默构建</span>
+            </div>
+            <button class="btn btn-sm" id="btnRefreshRepoMap" type="button" onclick="refreshRepoMap()"><svg class="i"><use href="#i-refresh"/></svg>刷新索引</button>
           </div>
         </div>
       </div>
@@ -2833,7 +3402,9 @@
       workspace_name: "",
       recent_workspaces: [],
       transcript: [],
-      analysis: { summary: "", open_questions: [], code_conflicts: [], confirmed_requirements: [] },
+      analysis: { summary: "", open_questions: [], code_conflicts: [], confirmed_requirements: [], rejected_decisions: [] },
+      hotwords: { workspace: "", manual: [], manual_text: "", candidates: [], effective: [] },
+      repo_map: null,
       prd_markdown: "",
       audio: { running: false },
       asr: {},
@@ -2855,11 +3426,17 @@
     const pad2 = (n) => String(Math.max(0, n | 0)).padStart(2, "0");
     const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
-    const seen = { questions: new Set(), conflicts: new Set(), requirements: new Set() };
+    const seen = { questions: new Set(), conflicts: new Set(), requirements: new Set(), rejected: new Set() };
     let seenPrimed = false;
     let freshIds = new Set();
     let freshTimer = 0;
     let prevQCount = null;
+    let prevConflictCount = null;
+    let rejectedExpanded = false;
+    let compactTab = "questions";
+    const compactAlerts = { questions: false, conflicts: false };
+    const winFlags = { desktop: false, maximized: false, on_top: false, compact: false };
+    const codePreviewState = { rawRef: "", path: "", start: 1, end: 1, total: 0, text: "", reqSeq: 0, returnFocus: null };
     let unseenTx = 0;
     let pendingFlipTimer = 0;
 
@@ -2993,7 +3570,10 @@
           const hh = Math.floor(secs / 3600);
           const mm = Math.floor((secs % 3600) / 60);
           const ss = secs % 60;
-          mt.textContent = hh > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
+          const shortStr = hh > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
+          mt.textContent = shortStr;
+          const ct = $("compactTimer");
+          if (ct) ct.textContent = shortStr;
         }
       }
     }
@@ -3265,6 +3845,119 @@
       $("prdPathFoot").textContent = name ? `${name} / docs / PRD_draft.md` : "docs / PRD_draft.md";
 
       $("recentWs").innerHTML = (state.recent_workspaces || []).map((p) => `<option value="${escapeHtml(p)}"></option>`).join("");
+      renderWorkspaceMeta();
+    }
+
+    function renderWorkspaceMeta() {
+      const hasWs = !!state.current_workspace;
+      const hw = state.hotwords || { manual: [], manual_text: "", candidates: [] };
+      const manual = Array.isArray(hw.manual) ? hw.manual : [];
+      const cands = Array.isArray(hw.candidates) ? hw.candidates : [];
+      const inp = $("hotwordsInput");
+      if (inp && document.activeElement !== inp) {
+        inp.value = hw.manual_text || manual.join("\n");
+      }
+      if (inp) inp.disabled = !hasWs;
+      const btnSave = $("btnSaveHotwords");
+      const btnClear = $("btnClearHotwords");
+      const btnRef = $("btnRefreshRepoMap");
+      if (btnSave) btnSave.disabled = !hasWs;
+      if (btnClear) btnClear.disabled = !hasWs || manual.length === 0;
+      if (btnRef) btnRef.disabled = !hasWs;
+      const cntEl = $("hotwordsCountHint");
+      if (cntEl) cntEl.textContent = hasWs ? `${manual.length} 项自定义` : "未选择工作区";
+
+      const candWrap = $("hotwordCandWrap");
+      const candList = $("hotwordCandList");
+      if (candWrap && candList) {
+        if (hasWs && cands.length) {
+          candWrap.hidden = false;
+          candList.innerHTML = cands.map((t) =>
+            `<button class="hw-cand" type="button" data-add-hotword="${escapeHtml(t)}" title="点击加入上方自定义热词">+ ${escapeHtml(t)}</button>`
+          ).join("");
+        } else {
+          candWrap.hidden = true;
+          candList.innerHTML = "";
+        }
+      }
+
+      const rmEl = $("repoMapMeta");
+      if (rmEl) {
+        const rm = state.repo_map;
+        if (!hasWs) {
+          rmEl.textContent = "选择工作区后后台静默构建";
+        } else if (rm && rm.ready) {
+          const kb = ((rm.chars || 0) / 1024).toFixed(1);
+          const tm = rm.generated_at ? ` · ${String(rm.generated_at).replace(/^\d{4}-\d{2}-\d{2}\s+/, "")}` : "";
+          rmEl.textContent = `已缓存 · ${rm.tree_count || 0} 目录项 / ${rm.key_file_count || 0} 关键文件 · ${kb} KB${tm}`;
+        } else {
+          rmEl.textContent = "后台预热中…";
+        }
+      }
+    }
+
+    async function syncWorkspaceMetaFromServer() {
+      if (!state.current_workspace) return;
+      try {
+        const [hw, rm] = await Promise.all([
+          api("/api/workspace/hotwords"),
+          api("/api/workspace/repo-map"),
+        ]);
+        state.hotwords = hw;
+        state.repo_map = rm;
+        renderWorkspaceMeta();
+      } catch (_) {}
+    }
+
+    async function saveWorkspaceHotwords() {
+      if (!state.current_workspace) return showToast("请先选择一个项目工作区", "err");
+      const raw = $("hotwordsInput").value || "";
+      try {
+        const hw = await api("/api/workspace/hotwords", {
+          method: "POST",
+          body: JSON.stringify({ hotwords: raw }),
+        });
+        state.hotwords = hw;
+        $("hotwordsInput").blur();
+        renderWorkspaceMeta();
+        showToast(hw.manual.length ? `已保存 ${hw.manual.length} 项项目热词` : "已清空自定义项目热词");
+      } catch (e) {
+        showToast("保存热词失败：" + e.message, "err");
+      }
+    }
+
+    async function clearWorkspaceHotwords() {
+      if (!state.current_workspace) return;
+      $("hotwordsInput").value = "";
+      await saveWorkspaceHotwords();
+    }
+
+    function appendCandidateHotword(term) {
+      const inp = $("hotwordsInput");
+      if (!inp || !term) return;
+      const cur = inp.value.trim();
+      const parts = cur ? cur.split(/[\r\n,，、;；]+/).map((s) => s.trim()).filter(Boolean) : [];
+      if (parts.some((p) => p.toLowerCase() === term.toLowerCase())) return;
+      parts.push(term);
+      inp.value = parts.join("\n");
+      inp.focus();
+    }
+
+    async function refreshRepoMap() {
+      if (!state.current_workspace) return showToast("请先选择一个项目工作区", "err");
+      const btn = $("btnRefreshRepoMap");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api("/api/workspace/repo-map/refresh", { method: "POST" });
+        if (res.repo_map) state.repo_map = res.repo_map;
+        if (res.hotwords) state.hotwords = res.hotwords;
+        renderWorkspaceMeta();
+        showToast("已刷新 Repo Map 与候选热词");
+      } catch (e) {
+        showToast("刷新索引失败：" + e.message, "err");
+      } finally {
+        if (btn) btn.disabled = !state.current_workspace;
+      }
     }
 
     function renderPatchSummary() {
@@ -3559,10 +4252,30 @@
       else if (asr.status === "error") set("nodeAsr", "error", "异常", activeKey === "asr");
       else set("nodeAsr", "idle", "待加载", activeKey === "asr");
 
-      if (ag.status === "analyzing") set("nodeAgent", "busy", "分析中", activeKey === "agent");
-      else if (ag.status === "listening") set("nodeAgent", "ready", "在线", activeKey === "agent");
-      else if (ag.status === "idle") set("nodeAgent", "idle", "已离线", activeKey === "agent");
-      else set("nodeAgent", "idle", "未接入", activeKey === "agent");
+      const runnerErr = !!(state.ai_runner && state.ai_runner.state === "error");
+      const readyAvail = !!(state.ai_runner && state.ai_runner.ready_default && state.ai_runner.ready_default.available);
+      let agentShort = "未接入";
+      if (ag.status === "analyzing") {
+        set("nodeAgent", "busy", "分析中", activeKey === "agent");
+        agentShort = "分析中…";
+      } else if (ag.status === "listening") {
+        set("nodeAgent", "ready", "在线", activeKey === "agent");
+        agentShort = "AI 在线";
+      } else if (runnerErr || (!ag.managed && ag.status === "idle" && audio.running && !readyAvail)) {
+        set("nodeAgent", "error", "已离线", activeKey === "agent");
+        agentShort = "AI 已离线";
+      } else if (ag.status === "idle" || (state.current_workspace && readyAvail && ag.status === "waiting")) {
+        set("nodeAgent", "idle", "待命", activeKey === "agent");
+        agentShort = "AI 待命";
+      } else if (ag.status === "disconnected" && state.current_workspace) {
+        set("nodeAgent", "error", "已离线", activeKey === "agent");
+        agentShort = "AI 已离线";
+      } else {
+        set("nodeAgent", "idle", "未接入", activeKey === "agent");
+        agentShort = "AI 未接入";
+      }
+      const cAg = $("compactAgentText");
+      if (cAg) cAg.textContent = agentShort;
 
       if (reqs.length) set("nodeDoc", "done", pad2(reqs.length), activeKey === "doc");
       else set("nodeDoc", "idle", "00", activeKey === "doc");
@@ -3614,6 +4327,14 @@
       btn.querySelector(".lbl").textContent = running ? "停止收听" : "开始收听";
       $("akTag").textContent = running ? "REC" : "IDLE";
       btn.setAttribute("aria-pressed", String(running));
+      const cStrip = $("compactStrip");
+      const cBtn = $("btnCompactListen");
+      if (cStrip) cStrip.classList.toggle("is-live", running);
+      if (cBtn) {
+        cBtn.textContent = running ? "停止" : "开始";
+        cBtn.classList.toggle("is-live", running);
+        cBtn.classList.toggle("is-primary", !running);
+      }
       vpSetRunning(running);
       renderPipeline();
       refreshGuide();
@@ -3623,7 +4344,11 @@
       const asr = state.asr || {};
       const msg = asr.message || "就绪";
       const st = asr.status || "idle";
-      $("asrStatusText").textContent = `16 kHz · ${msg}`;
+      const vadAvail = Boolean(state.audio && state.audio.vad_model_available);
+      const vadTag = (state.audio && state.audio.driver && state.audio.driver.startsWith("win"))
+        ? (vadAvail ? "Silero VAD · " : "能量门限 · ")
+        : "";
+      $("asrStatusText").textContent = `16 kHz · ${vadTag}${msg}`;
       $("asrStatusText").dataset.state = st;
       $("modalAsrStatus").textContent = msg;
 
@@ -3718,9 +4443,52 @@
       return { qToEntry, entryToQs };
     }
 
+    function isCompactViewport() {
+      return document.documentElement.classList.contains("is-compact") ||
+        (window.matchMedia && window.matchMedia("(max-width: 480px)").matches);
+    }
+
+    function setCompactTab(tab) {
+      if (!["questions", "conflicts", "reqs", "transcript"].includes(tab)) return;
+      compactTab = tab;
+      if (tab === "questions") compactAlerts.questions = false;
+      if (tab === "conflicts") compactAlerts.conflicts = false;
+      const main = $("mainWorkspace");
+      if (main) main.dataset.ctab = tab;
+      renderCompactTabs();
+      if (tab === "reqs") requestAnimationFrame(() => positionSegThumb($("reqSeg"), false));
+      if (tab === "conflicts") requestAnimationFrame(syncConflictOverflow);
+    }
+
+    function renderCompactTabs() {
+      const a = state.analysis || {};
+      const openQ = (a.open_questions || []).filter((q) => !q.resolved).length;
+      const cLen = (a.code_conflicts || []).length;
+      const rLen = (a.confirmed_requirements || []).length;
+      const tLen = (state.transcript || []).length;
+      if ($("ctCntQ")) $("ctCntQ").textContent = String(openQ);
+      if ($("ctCntC")) $("ctCntC").textContent = String(cLen);
+      if ($("ctCntR")) $("ctCntR").textContent = String(rLen);
+      if ($("ctCntT")) $("ctCntT").textContent = String(tLen);
+      const nav = $("compactTabs");
+      if (!nav) return;
+      nav.querySelectorAll("button[data-ctab]").forEach((btn) => {
+        const key = btn.dataset.ctab;
+        btn.setAttribute("aria-selected", String(key === compactTab));
+        btn.classList.toggle("has-alert-p0", key === "questions" && compactAlerts.questions);
+        btn.classList.toggle("has-alert-err", key === "conflicts" && compactAlerts.conflicts);
+      });
+    }
+
     function focusTranscriptEntry(entryId) {
+      if (isCompactViewport() && compactTab !== "transcript") {
+        setCompactTab("transcript");
+      }
       const row = $("transcriptList").querySelector(`.tx-row[data-eid="${CSS.escape(String(entryId))}"]`);
-      if (!row) return;
+      if (!row) {
+        showToast(`未在当前转写列表中找到原话 #${entryId}`);
+        return;
+      }
       row.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
       row.classList.remove("is-ping");
       void row.offsetWidth;
@@ -3808,7 +4576,31 @@
     function guideHtml() {
       const hasWs = !!state.current_workspace;
       const ag = state.agent_status || {};
+      const rd = (state.ai_runner && state.ai_runner.ready_default) || {};
       const running = !!(state.audio && state.audio.running);
+      const aiConfigured = Boolean(ag.connected || rd.available);
+      if (hasWs && aiConfigured) {
+        const wsName = escapeHtml(state.workspace_name || state.current_workspace);
+        const aiDesc = ag.connected ? escapeHtml(ag.agent_name || "AI 助手") : escapeHtml(rd.label || "默认 AI 助手");
+        const title = running ? "正在实时收听，等待发言…" : "环境已就绪，随时开会";
+        const body = running
+          ? `已锁定工作区 <strong>${wsName}</strong> 并连接 <strong>${aiDesc}</strong>，识别到的双路语音会实时显示在此处。`
+          : `工作区 <strong>${wsName}</strong> 与 <strong>${aiDesc}</strong> 已配置完成。点击上方主控按钮开始收听，或直接在下方输入模拟发言。`;
+        return `<div class="guide-ready" id="guide">
+          <div class="guide-ready-top">
+            <span class="guide-ready-badge">${title}</span>
+          </div>
+          <p>${body}</p>
+          <details>
+            <summary>查看旁听说明</summary>
+            <ol>
+              <li>电脑播放的对方声音与本地麦克风会分通道实时转写（只读代码，不改动业务仓库）。</li>
+              <li>右侧会并行更新待确认追问、代码冲突、已明确需求与已否决方案。</li>
+              <li>点击任意文件名标签可在应用内只读预览源码，无需切出 IDE。</li>
+            </ol>
+          </details>
+        </div>`;
+      }
       const step = (n, done, title, sub, action) => `
         <li class="${done ? "done" : ""}">
           <span class="g-num">${done ? "✓" : "0" + n}</span>
@@ -3821,7 +4613,6 @@
         <ol>
           ${step(1, hasWs, "选择项目工作区", hasWs ? escapeHtml(state.current_workspace) : "AI 只读该目录源码", `<button class="btn btn-sm" type="button" onclick="openSettingsModal('ws')">选择</button>`)}
           ${(() => {
-            const rd = (state.ai_runner && state.ai_runner.ready_default) || {};
             const sub = ag.connected
               ? escapeHtml(ag.message || "已连接")
               : (rd.available ? `已就绪 · ${escapeHtml(rd.label)}（点开始收听自动连）` : "支持本机 CLI 秒连 / API / 手动复制");
@@ -3843,7 +4634,9 @@
     }
 
     function updateTxCount() {
-      $("txCount").textContent = `${pad2((state.transcript || []).length)} 条`;
+      const n = (state.transcript || []).length;
+      $("txCount").textContent = `${pad2(n)} 条`;
+      if ($("ctCntT")) $("ctCntT").textContent = String(n);
     }
 
     function nearBottom(el) {
@@ -3927,26 +4720,47 @@
     const keyQ = (q) => q.id || "q:" + q.question;
     const keyC = (c) => c.id || "c:" + c.title;
     const keyR = (r) => r.id || "r:" + r.content;
+    const keyD = (d) => d.id || "d:" + d.proposal;
 
     function primeSeen() {
       const a = state.analysis || {};
       seen.questions = new Set((a.open_questions || []).map(keyQ));
       seen.conflicts = new Set((a.code_conflicts || []).map(keyC));
       seen.requirements = new Set((a.confirmed_requirements || []).map(keyR));
+      seen.rejected = new Set((a.rejected_decisions || []).map(keyD));
       prevQCount = (a.open_questions || []).filter((q) => !q.resolved).length;
+      prevConflictCount = (a.code_conflicts || []).length;
+      rejectedExpanded = false;
+      compactAlerts.questions = false;
+      compactAlerts.conflicts = false;
       seenPrimed = true;
     }
 
     function markFresh() {
       if (!seenPrimed) { primeSeen(); return; }
       const a = state.analysis || {};
-      const scan = (list, key, set) => list.forEach((x) => {
+      const scan = (list, key, set, onNew) => list.forEach((x) => {
         const k = key(x);
-        if (!set.has(k)) { set.add(k); freshIds.add(k); }
+        if (!set.has(k)) {
+          set.add(k);
+          freshIds.add(k);
+          if (onNew) onNew(x);
+        }
       });
-      scan(a.open_questions || [], keyQ, seen.questions);
-      scan(a.code_conflicts || [], keyC, seen.conflicts);
+      scan(a.open_questions || [], keyQ, seen.questions, (q) => {
+        if (!q.resolved && String(q.priority || "").toLowerCase() === "high" && compactTab !== "questions") {
+          compactAlerts.questions = true;
+        }
+      });
+      scan(a.code_conflicts || [], keyC, seen.conflicts, (c) => {
+        const sev = String(c.severity || "warning").toLowerCase();
+        const isHigh = sev === "critical" || sev === "error" || sev === "high" || sev === "严重" || sev === "高";
+        if ((isHigh || prevConflictCount === 0) && compactTab !== "conflicts") {
+          compactAlerts.conflicts = true;
+        }
+      });
       scan(a.confirmed_requirements || [], keyR, seen.requirements);
+      scan(a.rejected_decisions || [], keyD, seen.rejected);
       clearTimeout(freshTimer);
       freshTimer = setTimeout(() => { freshIds = new Set(); }, 2200);
     }
@@ -3967,8 +4781,18 @@
       const list = (files || []).filter(Boolean);
       if (!list.length) return "";
       return `<div class="chips">${list.map((f) =>
-        `<button class="chip" type="button" data-copy="${escapeHtml(f)}" title="点击复制路径">${icon("file")}<span>${escapeHtml(f)}</span></button>`
+        `<button class="chip" type="button" data-preview-file="${escapeHtml(f)}" title="点击只读预览源码：${escapeHtml(f)}">${icon("file")}<span>${escapeHtml(f)}</span></button>`
       ).join("")}</div>`;
+    }
+
+    function entryRefChipsHtml(ids) {
+      const list = (Array.isArray(ids) ? ids : [])
+        .map((n) => parseInt(String(n).replace(/^#/, ""), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (!list.length) return "";
+      return list.map((id) =>
+        `<button class="src-ref-btn" type="button" data-jump-eid="${id}" title="跳转到原话 #${id}">#${pad2(id)}</button>`
+      ).join("");
     }
 
     function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
@@ -4097,9 +4921,16 @@
       const mod = $("modConflict");
       const badge = $("cntConflicts");
       const list = $("conflictsList");
-      badge.textContent = `${pad2(cs.length)} 预警`;
-      badge.className = `pill round mono ${cs.length ? "crimson" : "neutral"}`;
+      badge.textContent = cs.length ? `${pad2(cs.length)} 预警` : "00 冲突";
+      badge.className = `pill round mono ${cs.length ? "crimson" : "green"}`;
+      const roseFromZero = prevConflictCount === 0 && cs.length > 0;
+      prevConflictCount = cs.length;
       mod.classList.toggle("is-empty", cs.length === 0);
+      if (roseFromZero && !reducedMotion()) {
+        mod.classList.remove("is-alert-pop");
+        void mod.offsetWidth;
+        mod.classList.add("is-alert-pop");
+      }
 
       if (!cs.length) {
         list.innerHTML = `<div class="c-empty">${icon("checkc")}<span>暂未发现与现有代码的冲突或架构风险</span></div>`;
@@ -4167,11 +4998,55 @@
             </div>
             <p class="r-text">${escapeHtml(r.content)}</p>
             ${r.owner_reason ? `<span class="r-why">依据：${escapeHtml(r.owner_reason)}</span>` : ""}
+            ${((r.related_files && r.related_files.length) || (r.source_entry_ids && r.source_entry_ids.length))
+              ? `<div class="r-refs">${chipsHtml(r.related_files)}${entryRefChipsHtml(r.source_entry_ids)}</div>`
+              : ""}
           </div>
         </article>`;
       }).join("");
 
       requestAnimationFrame(() => positionSegThumb($("reqSeg"), false));
+    }
+
+    function toggleRejectedSection() {
+      rejectedExpanded = !rejectedExpanded;
+      const box = $("rejSection");
+      const btn = $("btnRejToggle");
+      const list = $("rejectedList");
+      if (!box || !btn || !list) return;
+      box.classList.toggle("is-open", rejectedExpanded);
+      btn.setAttribute("aria-expanded", String(rejectedExpanded));
+      list.hidden = !rejectedExpanded;
+    }
+
+    function renderRejected(items) {
+      const arr = Array.isArray(items) ? items : [];
+      const box = $("rejSection");
+      const badge = $("cntRejected");
+      const btn = $("btnRejToggle");
+      const list = $("rejectedList");
+      if (!box || !badge || !btn || !list) return;
+      badge.textContent = String(arr.length);
+      badge.className = `pill round mono ${arr.length ? "neutral" : "neutral"}`;
+      box.classList.toggle("is-open", rejectedExpanded);
+      btn.setAttribute("aria-expanded", String(rejectedExpanded));
+      list.hidden = !rejectedExpanded;
+      if (!arr.length) {
+        list.innerHTML = `<div class="rej-empty">评审中讨论过但最终被否决/放弃的方案会记录在此，避免混入正式需求。</div>`;
+        return;
+      }
+      list.innerHTML = arr.map((d) => {
+        const k = keyD(d);
+        const refs = entryRefChipsHtml(d.source_entry_ids);
+        return `<article class="rej-item ${freshIds.has(k) ? "is-fresh" : ""}">
+          <div class="rej-head">
+            <span class="rej-tag">已否决</span>
+            <span class="rej-prop">${escapeHtml(d.proposal || "")}</span>
+          </div>
+          ${d.reason ? `<p class="rej-reason">原因：${escapeHtml(d.reason)}</p>` : ""}
+          ${refs ? `<div class="r-refs">${refs}</div>` : ""}
+        </article>`;
+      }).join("");
     }
 
     function renderAnalysis(opts = {}) {
@@ -4211,6 +5086,8 @@
       renderQuestionsWithFlip(qs, qToEntry, !!opts.flip);
       renderConflicts(cs);
       renderRequirements(reqs);
+      renderRejected(a.rejected_decisions || []);
+      renderCompactTabs();
       if (opts.syncLinks && (state.transcript || []).length) renderTranscript(true);
       if ($("prdDrawer").classList.contains("open")) renderPrdBody();
       renderPipeline();
@@ -4228,9 +5105,9 @@
     /* ───────── Escape-First Markdown Renderer & Frosted PRD Drawer ───────── */
     function renderMarkdown(md) {
       const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
-      const inline = (s) => escapeHtml(s)
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      const inline = (s) => escapeHtml(s).replace(/`([^`]+)`|\*\*([^*]+)\*\*|(?:^|(?<=[^\w]))_([^_\n]+)_(?!\w)/g, (_, code, bold, em) =>
+        code !== undefined ? `<code>${code}</code>` : (bold !== undefined ? `<strong>${bold}</strong>` : `<em>${em}</em>`)
+      );
       const isSpecial = (l) => /^(#{1,6}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|\s*>|\s*\|)/.test(l) || /^\s*(-{3,}|\*{3,})\s*$/.test(l);
       const out = [];
       let i = 0;
@@ -4327,6 +5204,121 @@
       if (prdReturnFocus && prdReturnFocus.focus) prdReturnFocus.focus();
     }
 
+    /* ───────── Read-Only Source File Preview Drawer ───────── */
+    async function loadCodePreviewSlice(fileRef, startLine = null, endLine = null) {
+      const seq = ++codePreviewState.reqSeq;
+      const body = $("codeDrawerBody");
+      const foot = $("codeRangeFoot");
+      const btnPrev = $("btnCodePrev");
+      const btnNext = $("btnCodeNext");
+      const btnCopy = $("btnCopyCodeSnippet");
+      body.innerHTML = `<div class="code-state-box">正在只读加载 <code>${escapeHtml(fileRef)}</code>…</div>`;
+      foot.textContent = "加载中…";
+      btnPrev.hidden = true;
+      btnNext.hidden = true;
+      btnCopy.disabled = true;
+
+      const params = new URLSearchParams({ path: fileRef });
+      if (startLine !== null) params.set("start_line", String(startLine));
+      if (endLine !== null) params.set("end_line", String(endLine));
+
+      try {
+        const res = await api(`/api/workspace/file?${params.toString()}`);
+        if (seq !== codePreviewState.reqSeq) return;
+        codePreviewState.path = res.path || fileRef;
+        codePreviewState.start = res.start_line || 0;
+        codePreviewState.end = res.end_line || 0;
+        codePreviewState.total = res.total_lines || 0;
+        const rows = Array.isArray(res.lines) ? res.lines : [];
+        codePreviewState.text = rows.map((r) => r.text).join("\n");
+        $("codeDrawerTitle").textContent = codePreviewState.path;
+        $("codeDrawerTitle").title = codePreviewState.path;
+        if (!rows.length) {
+          body.innerHTML = `<div class="code-state-box">（空文件，共 0 行）</div>`;
+          foot.textContent = "空文件 · Esc 关闭";
+          return;
+        }
+        const hlS = res.highlight_start;
+        const hlE = res.highlight_end || hlS;
+        body.innerHTML = `<table class="code-table"><tbody>${rows.map((r) => {
+          const isHl = hlS !== null && hlS !== undefined && r.no >= hlS && r.no <= hlE;
+          return `<tr${isHl ? ` class="is-hl" data-hl="1"` : ""}><td class="ln">${r.no}</td><td class="lc">${escapeHtml(r.text)}</td></tr>`;
+        }).join("")}</tbody></table>`;
+        const truncNote = res.truncated ? " · 已按 32 KB 上限截断" : "";
+        foot.textContent = `第 ${res.start_line}–${res.end_line} 行 / 共 ${res.total_lines} 行${truncNote}`;
+        btnPrev.hidden = !res.has_prev;
+        btnNext.hidden = !res.has_next;
+        btnCopy.disabled = false;
+        const hlRow = body.querySelector("tr[data-hl='1']");
+        if (hlRow) {
+          requestAnimationFrame(() => hlRow.scrollIntoView({ behavior: "auto", block: "center" }));
+        } else {
+          body.scrollTop = 0;
+        }
+      } catch (e) {
+        if (seq !== codePreviewState.reqSeq) return;
+        codePreviewState.text = "";
+        body.innerHTML = `<div class="code-state-box is-err">${escapeHtml(e.message || "无法读取该文件")}</div>`;
+        foot.textContent = "Esc 关闭预览";
+      }
+    }
+
+    function openCodePreview(fileRef) {
+      const ref = String(fileRef || "").trim();
+      if (!ref) return;
+      if (!state.current_workspace) {
+        writeClipboard(ref).then(() => showToast("未选择工作区，已复制路径：" + ref));
+        return;
+      }
+      codePreviewState.returnFocus = document.activeElement;
+      codePreviewState.rawRef = ref;
+      codePreviewState.path = ref;
+      $("codeDrawerTitle").textContent = ref;
+      $("codeDrawerTitle").title = ref;
+      const el = $("codeDrawer");
+      el.classList.add("open");
+      el.setAttribute("aria-hidden", "false");
+      setTimeout(() => $("codeCloseBtn").focus(), 40);
+      loadCodePreviewSlice(ref);
+    }
+
+    function stepCodePreview(dir) {
+      const span = 140;
+      const targetPath = codePreviewState.path || codePreviewState.rawRef;
+      if (!targetPath) return;
+      if (dir < 0) {
+        const nextStart = Math.max(1, codePreviewState.start - span);
+        loadCodePreviewSlice(targetPath, nextStart, nextStart + span - 1);
+      } else {
+        const nextStart = codePreviewState.end + 1;
+        loadCodePreviewSlice(targetPath, nextStart, nextStart + span - 1);
+      }
+    }
+
+    function closeCodePreview() {
+      const el = $("codeDrawer");
+      if (!el) return;
+      codePreviewState.reqSeq++;
+      el.classList.remove("open");
+      el.setAttribute("aria-hidden", "true");
+      if (codePreviewState.returnFocus && codePreviewState.returnFocus.focus) {
+        codePreviewState.returnFocus.focus();
+      }
+    }
+
+    async function copyCodePreviewPath() {
+      const p = codePreviewState.path || codePreviewState.rawRef;
+      if (!p) return;
+      await writeClipboard(p);
+      showToast("已复制路径：" + p);
+    }
+
+    async function copyCodePreviewText() {
+      if (!codePreviewState.text) return;
+      await writeClipboard(codePreviewState.text);
+      showToast("已复制当前代码片段");
+    }
+
     /* ───────── Settings Modal ───────── */
     let settingsReturnFocus = null;
     function switchSettingsTab(tab, animate = true) {
@@ -4337,6 +5329,10 @@
         b.setAttribute("aria-selected", String(on));
       });
       ["ws", "audio", "ai", "profile"].forEach((k) => { $("stab-" + k).hidden = k !== tab; });
+      if (tab === "ws") {
+        renderWorkspaceMeta();
+        syncWorkspaceMetaFromServer();
+      }
       if (tab === "ai") renderAiSettingsTab();
       positionSegThumb($("settingsSeg"), animate);
     }
@@ -4398,6 +5394,7 @@
       const el = $("linkState");
       el.dataset.state = ok ? "ok" : "down";
       el.textContent = ok ? "本地服务" : "连接中断";
+      el.title = ok ? "本地服务连接正常" : "与本地服务的连接已中断，正在重试";
     }
 
     function connectWS() {
@@ -4472,11 +5469,21 @@
           case "profile_updated":
             state.my_profile = msg.my_profile;
             if (msg.settings) state.settings = { ...(state.settings || {}), ...msg.settings };
+            if (msg.hotwords) { state.hotwords = msg.hotwords; renderWorkspaceMeta(); }
             if (msg.ai_runner) state.ai_runner = msg.ai_runner;
             if (msg.hotkey) state.hotkey = msg.hotkey;
             if (msg.telemetry) state.telemetry = msg.telemetry;
             renderProfile();
             renderAiSettingsTab();
+            break;
+          case "hotwords_updated":
+            state.hotwords = msg.hotwords;
+            renderWorkspaceMeta();
+            break;
+          case "repo_map_updated":
+            if (msg.repo_map) state.repo_map = msg.repo_map;
+            if (msg.hotwords) state.hotwords = msg.hotwords;
+            renderWorkspaceMeta();
             break;
           case "audio_status":
             state.audio = msg.audio;
@@ -4486,6 +5493,7 @@
               syncChannelTiles();
             }
             renderAudioButton();
+            renderAsrStatus();
             break;
           case "workspace_changed":
             state = { ...state, ...msg.state };
@@ -4671,7 +5679,8 @@
       return Boolean(
         (a.open_questions && a.open_questions.length) ||
         (a.code_conflicts && a.code_conflicts.length) ||
-        (a.confirmed_requirements && a.confirmed_requirements.length)
+        (a.confirmed_requirements && a.confirmed_requirements.length) ||
+        (a.rejected_decisions && a.rejected_decisions.length)
       );
     }
 
@@ -5549,6 +6558,12 @@
       if (q) return toggleQuestion(q.dataset.toggleQ, q);
       const j = e.target.closest("[data-jump-eid]");
       if (j) return focusTranscriptEntry(j.dataset.jumpEid);
+      const pf = e.target.closest("[data-preview-file]");
+      if (pf) return openCodePreview(pf.dataset.previewFile);
+      const hwAdd = e.target.closest("[data-add-hotword]");
+      if (hwAdd) return appendCandidateHotword(hwAdd.dataset.addHotword);
+      const ctBtn = e.target.closest("#compactTabs button[data-ctab]");
+      if (ctBtn) return setCompactTab(ctBtn.dataset.ctab);
       const c = e.target.closest("[data-copy]");
       if (c) return writeClipboard(c.dataset.copy).then(() => showToast("已复制路径：" + c.dataset.copy));
       const ar = e.target.closest("[data-arch-restore]");
@@ -5760,6 +6775,7 @@
       if ($("sessionEndModal").classList.contains("open")) return closeSessionEndModal();
       if ($("launchModal").classList.contains("open")) return closeLaunchModal();
       if ($("settingsModal").classList.contains("open")) return closeSettingsModal();
+      if ($("codeDrawer").classList.contains("open")) return closeCodePreview();
       if ($("prdDrawer").classList.contains("open")) return closePrdDrawer();
     });
 
@@ -6478,14 +7494,207 @@
       updateDockButtonLabel();
     }
 
+    function applyWindowFlagsUi(flags) {
+      if (!flags || typeof flags !== "object") return;
+      if (typeof flags.desktop === "boolean") {
+        winFlags.desktop = flags.desktop;
+        document.documentElement.classList.toggle("is-desktop", flags.desktop);
+      }
+      if (typeof flags.maximized === "boolean") {
+        winFlags.maximized = flags.maximized;
+        if (window.__hpSetMaximized) window.__hpSetMaximized(flags.maximized);
+      }
+      if (typeof flags.on_top === "boolean") {
+        winFlags.on_top = flags.on_top;
+        const btnPin = $("btnPinTop");
+        if (btnPin) {
+          btnPin.classList.toggle("is-active", flags.on_top);
+          btnPin.setAttribute("aria-pressed", String(flags.on_top));
+          btnPin.title = flags.on_top ? "取消窗口置顶" : "切换窗口置顶";
+        }
+      }
+      if (typeof flags.compact === "boolean") {
+        winFlags.compact = flags.compact;
+        document.documentElement.classList.toggle("is-compact", flags.compact);
+        const btnCmp = $("btnCompactMode");
+        if (btnCmp) {
+          btnCmp.classList.toggle("is-active", flags.compact);
+          btnCmp.setAttribute("aria-pressed", String(flags.compact));
+          btnCmp.title = flags.compact ? "退出贴边伴随模式" : "切换贴边伴随模式（窄屏单栏）";
+        }
+        renderCompactTabs();
+        if (!flags.compact) {
+          requestAnimationFrame(() => {
+            alignMiniIslandUnderRail();
+            positionSegThumb($("reqSeg"), false);
+            syncConflictOverflow();
+          });
+        } else if (compactTab === "reqs") {
+          requestAnimationFrame(() => positionSegThumb($("reqSeg"), false));
+        }
+      }
+    }
+
+    window.__hpSetWindowFlags = (flags) => applyWindowFlagsUi(flags);
+
+    function toggleCompactMode() {
+      const api = (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
+      if (api && typeof api.toggle_compact_mode === "function") {
+        Promise.resolve(api.toggle_compact_mode()).then((st) => applyWindowFlagsUi(st)).catch(() => {});
+        return;
+      }
+      applyWindowFlagsUi({ compact: !winFlags.compact });
+    }
+
+    function togglePinTop() {
+      const api = (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
+      if (api && typeof api.toggle_on_top === "function") {
+        Promise.resolve(api.toggle_on_top()).then((st) => applyWindowFlagsUi(st)).catch(() => {});
+      }
+    }
+
+    function initDesktopTitlebar() {
+      const tb = $("appTitlebar");
+      const btnMin = $("btnWinMin");
+      const btnMax = $("btnWinMax");
+      const btnClose = $("btnWinClose");
+      const getApi = () => (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
+
+      window.__hpSetMaximized = (isMax) => {
+        const flag = Boolean(isMax);
+        document.documentElement.classList.toggle("is-maximized", flag);
+        if (btnMax) {
+          const lbl = flag ? "向下还原" : "最大化";
+          btnMax.setAttribute("aria-label", lbl);
+          btnMax.title = lbl;
+        }
+        requestAnimationFrame(() => alignMiniIslandUnderRail());
+      };
+
+      const syncFromHost = () => {
+        const api = getApi();
+        if (!api || typeof api.get_state !== "function") return;
+        Promise.resolve(api.get_state()).then((st) => {
+          if (st) applyWindowFlagsUi(st);
+        }).catch(() => {});
+      };
+      window.addEventListener("pywebviewready", syncFromHost, { once: true });
+      syncFromHost();
+
+      if (btnMin) btnMin.addEventListener("click", () => { const a = getApi(); if (a && a.minimize) a.minimize(); });
+      if (btnMax) btnMax.addEventListener("click", () => { const a = getApi(); if (a && a.toggle_maximize) a.toggle_maximize(); });
+      if (btnClose) btnClose.addEventListener("click", () => { const a = getApi(); if (a && a.close) a.close(); });
+
+      const INTERACTIVE = "button, a, input, select, textarea, [role='button'], .pipe-rail, .win-ctls";
+      if (tb) {
+        let dragStart = null;
+        const clearDrag = () => { dragStart = null; };
+        tb.addEventListener("mousedown", (e) => {
+          if (!document.documentElement.classList.contains("is-desktop")) return;
+          if (e.button !== 0 || e.detail !== 1) return;
+          if (e.target.closest(INTERACTIVE)) return;
+          dragStart = { x: e.clientX, y: e.clientY, w: Math.max(1, window.innerWidth) };
+        });
+        window.addEventListener("mousemove", (e) => {
+          if (!dragStart) return;
+          if ((e.buttons & 1) === 0) { clearDrag(); return; }
+          if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 4) return;
+          const relX = dragStart.x / dragStart.w;
+          clearDrag();
+          const a = getApi();
+          if (a && a.start_drag) a.start_drag(relX);
+        }, { passive: true });
+        window.addEventListener("mouseup", clearDrag, { passive: true });
+        window.addEventListener("blur", clearDrag);
+
+        tb.addEventListener("dblclick", (e) => {
+          if (!document.documentElement.classList.contains("is-desktop")) return;
+          if (e.target.closest(INTERACTIVE)) return;
+          clearDrag();
+          const a = getApi();
+          if (a && a.toggle_maximize) a.toggle_maximize();
+        });
+      }
+
+      // 8-direction edge/corner resize handles using host Cursor.Position (DPI-safe)
+      document.querySelectorAll(".win-rz").forEach((el) => {
+        let activeDir = "";
+        let rafPending = false;
+        el.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0 || document.documentElement.classList.contains("is-maximized")) return;
+          const a = getApi();
+          if (!a || !a.begin_resize) return;
+          activeDir = el.dataset.dir || "";
+          if (!activeDir) return;
+          e.preventDefault();
+          try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          a.begin_resize();
+        });
+        el.addEventListener("pointermove", () => {
+          if (!activeDir || rafPending) return;
+          rafPending = true;
+          requestAnimationFrame(() => {
+            rafPending = false;
+            const a = getApi();
+            if (activeDir && a && a.step_resize) a.step_resize(activeDir);
+          });
+        });
+        const finish = (e) => {
+          if (!activeDir) return;
+          activeDir = "";
+          try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+          const a = getApi();
+          if (a && a.end_resize) a.end_resize();
+        };
+        el.addEventListener("pointerup", finish);
+        el.addEventListener("pointercancel", finish);
+      });
+    }
+
+    initDesktopTitlebar();
     vpInit();
     initDynamicIslandDock();
     initAkWave();
     initRolePicker();
     initPipeIsland();
     initSegmentedControls();
+    let latestUpdateVersion = "";
+    async function checkForUpdates() {
+      try {
+        const res = await api("/api/update/check");
+        const pill = $("updatePill");
+        const link = $("updateLink");
+        if (!pill || !link) return;
+        if (res && res.has_update && !res.dismissed && res.latest_version && res.release_url) {
+          latestUpdateVersion = String(res.latest_version);
+          link.href = String(res.release_url);
+          link.textContent = `v${latestUpdateVersion} 可用`;
+          link.title = `发现新版本 v${latestUpdateVersion}（当前 v${res.current_version || ""}），点击前往下载页`;
+          pill.hidden = false;
+        } else {
+          pill.hidden = true;
+        }
+      } catch (_) {
+        // Silent ignore when offline or rate-limited
+      }
+    }
+
+    async function dismissUpdateBanner(ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      const pill = $("updatePill");
+      if (pill) pill.hidden = true;
+      if (!latestUpdateVersion) return;
+      try {
+        await api("/api/update/dismiss", {
+          method: "POST",
+          body: JSON.stringify({ version: latestUpdateVersion }),
+        });
+      } catch (_) {}
+    }
+
     loadInitialState();
     connectWS();
+    setTimeout(checkForUpdates, 2500);
   </script>
 </body>
 </html>

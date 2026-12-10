@@ -15,6 +15,105 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE_RATE = 16000
+SILERO_WINDOW_SAMPLES = 512  # 32 ms @ 16 kHz
+
+
+class _SileroChannelVad:
+    """Dedicated per-channel stateful Silero VAD wrapper built on `sherpa-onnx`.
+
+    Loopback and microphone streams MUST each instantiate their own wrapper so
+    recurrent hidden states never bleed across speakers.
+    """
+
+    def __init__(self, model_path: Path, *, is_mic: bool) -> None:
+        import sherpa_onnx
+
+        # Loopback is clean digital audio (often scaled down by volume); mic carries room noise
+        silero_cfg = sherpa_onnx.SileroVadModelConfig(
+            model=str(model_path),
+            threshold=0.52 if is_mic else 0.38,
+            min_silence_duration=0.70 if is_mic else 0.65,
+            min_speech_duration=0.28 if is_mic else 0.25,
+            window_size=SILERO_WINDOW_SAMPLES,
+            max_speech_duration=12.0,
+        )
+        vad_cfg = sherpa_onnx.VadModelConfig(
+            silero_vad=silero_cfg,
+            sample_rate=TARGET_SAMPLE_RATE,
+            num_threads=1,
+            provider="cpu",
+            debug=False,
+        )
+        self._vad = sherpa_onnx.VoiceActivityDetector(vad_cfg, buffer_size_in_seconds=30.0)
+        self._pending = np.empty(0, dtype=np.float32)
+
+    def accept(self, samples_16k: np.ndarray) -> List[np.ndarray]:
+        if len(samples_16k) == 0:
+            return []
+        chunk = np.asarray(samples_16k, dtype=np.float32).reshape(-1)
+        buf = np.concatenate((self._pending, chunk)) if len(self._pending) else chunk
+        offset = 0
+        total = len(buf)
+        while offset + SILERO_WINDOW_SAMPLES <= total:
+            frame = np.ascontiguousarray(buf[offset : offset + SILERO_WINDOW_SAMPLES], dtype=np.float32)
+            self._vad.accept_waveform(frame)
+            offset += SILERO_WINDOW_SAMPLES
+        self._pending = buf[offset:].copy() if offset < total else np.empty(0, dtype=np.float32)
+        return self._drain()
+
+    def feed_silence_if_active(self, duration_sec: float) -> List[np.ndarray]:
+        """Advances Silero VAD clock when Windows WASAPI loopback pauses callbacks during silence."""
+        if not self._vad.is_speech_detected() and len(self._pending) == 0:
+            return []
+        n_samples = max(SILERO_WINDOW_SAMPLES, int(round(TARGET_SAMPLE_RATE * max(0.032, duration_sec))))
+        return self.accept(np.zeros(n_samples, dtype=np.float32))
+
+    def flush(self) -> List[np.ndarray]:
+        if len(self._pending) > 0:
+            pad_len = SILERO_WINDOW_SAMPLES - len(self._pending)
+            frame = np.pad(self._pending, (0, pad_len), mode="constant").astype(np.float32, copy=False)
+            self._pending = np.empty(0, dtype=np.float32)
+            self._vad.accept_waveform(np.ascontiguousarray(frame, dtype=np.float32))
+        self._vad.flush()
+        return self._drain()
+
+    def reset(self) -> None:
+        self._pending = np.empty(0, dtype=np.float32)
+        self._vad.reset()
+
+    def _drain(self) -> List[np.ndarray]:
+        out: List[np.ndarray] = []
+        while not self._vad.empty():
+            seg = self._vad.front
+            samples = np.asarray(seg.samples, dtype=np.float32).copy()
+            self._vad.pop()
+            if len(samples) > 0:
+                out.append(samples)
+        return out
+
+
+def _try_create_silero_vad(*, is_mic: bool) -> Optional[_SileroChannelVad]:
+    try:
+        from backend.asr_engine import find_silero_vad_model
+
+        model_path = find_silero_vad_model()
+        if model_path is None:
+            return None
+        return _SileroChannelVad(model_path, is_mic=is_mic)
+    except Exception as exc:
+        logger.warning("Failed initializing Silero VAD (%s); falling back to RMS gate.", exc)
+        return None
+
+
+def get_vad_availability() -> Dict[str, Any]:
+    """Reports whether local `silero_vad.onnx` is staged and ready for capture."""
+    try:
+        from backend.asr_engine import find_silero_vad_model
+
+        fp = find_silero_vad_model()
+        return {"available": fp is not None, "backend": "silero-vad" if fp is not None else "rms-fallback"}
+    except Exception:
+        return {"available": False, "backend": "rms-fallback"}
 
 
 @dataclass
@@ -170,6 +269,8 @@ class UnsupportedPlatformCapture(AudioCaptureDriver):
             "mic_enabled": self.mic_enabled,
             "loopback_device_index": None,
             "mic_device_index": None,
+            "vad_backend": "none",
+            "vad_model_available": False,
             "last_error": self.last_error,
         }
 
@@ -189,6 +290,7 @@ class WindowsWasapiCapture(AudioCaptureDriver):
         self._stop_event = threading.Event()
         self._threads: List[threading.Thread] = []
         self._channel_threads: Dict[str, threading.Thread] = {}
+        self._channel_vad_modes: Dict[str, str] = {}
         self._lock = threading.Lock()
         self._pa: Any = None
 
@@ -391,6 +493,7 @@ class WindowsWasapiCapture(AudioCaptureDriver):
             t.join(timeout=2.0)
         self._threads = []
         self._channel_threads = {}
+        self._channel_vad_modes = {}
         if self._pa is not None:
             try:
                 self._pa.terminate()
@@ -403,6 +506,14 @@ class WindowsWasapiCapture(AudioCaptureDriver):
         return self.get_status()
 
     def get_status(self) -> Dict[str, Any]:
+        avail = get_vad_availability()
+        active_modes = set(self._channel_vad_modes.values())
+        if "silero-vad" in active_modes:
+            vad_backend = "silero-vad"
+        elif active_modes:
+            vad_backend = next(iter(active_modes))
+        else:
+            vad_backend = avail["backend"]
         return {
             "running": self._running,
             "driver": self.platform_name,
@@ -410,6 +521,8 @@ class WindowsWasapiCapture(AudioCaptureDriver):
             "mic_enabled": self.mic_enabled,
             "loopback_device_index": self.loopback_device_index,
             "mic_device_index": self.mic_device_index,
+            "vad_backend": vad_backend,
+            "vad_model_available": bool(avail["available"]),
             "last_error": self.last_error,
         }
 
@@ -464,6 +577,10 @@ class WindowsWasapiCapture(AudioCaptureDriver):
             is_mic = channel_key == "mic"
             noise_floor: Optional[float] = None
             warmup_chunks = 0
+            silero_vad = _try_create_silero_vad(is_mic=is_mic)
+            vad_mode = "silero-vad" if silero_vad is not None else "rms-fallback"
+            self._channel_vad_modes[channel_key] = vad_mode
+            logger.info("Capture channel [%s] started (%d Hz, %d ch, vad=%s)", channel_key, sample_rate, channels, vad_mode)
 
             while not self._stop_event.is_set():
                 channel_on = self.mic_enabled if is_mic else self.loopback_enabled
@@ -471,6 +588,8 @@ class WindowsWasapiCapture(AudioCaptureDriver):
                     raw = audio_q.get(timeout=0.12)
                 except queue.Empty:
                     if not channel_on:
+                        if silero_vad is not None:
+                            silero_vad.reset()
                         speech_chunks = []
                         in_speech = False
                         silence_sec = 0.0
@@ -479,7 +598,12 @@ class WindowsWasapiCapture(AudioCaptureDriver):
                             self.on_level(channel_key, 0)
                             muted_zero_sent = True
                         continue
-                    if in_speech:
+                    if silero_vad is not None:
+                        for seg_audio in silero_vad.feed_silence_if_active(0.12):
+                            self._flush_segment(
+                                speaker, channel_key, [seg_audio], len(seg_audio) / TARGET_SAMPLE_RATE, 0.25, min_peak * 0.65
+                            )
+                    elif in_speech:
                         silence_sec += 0.12
                         if silence_sec >= silence_trigger_sec:
                             eff_peak = max(min_peak, (noise_floor or 0.0) * 2.6) if is_mic else min_peak
@@ -497,6 +621,8 @@ class WindowsWasapiCapture(AudioCaptureDriver):
 
                 if not channel_on:
                     # Drop audio immediately when user toggles this channel OFF mid-meeting
+                    if silero_vad is not None:
+                        silero_vad.reset()
                     if in_speech or speech_chunks:
                         speech_chunks = []
                         in_speech = False
@@ -523,6 +649,13 @@ class WindowsWasapiCapture(AudioCaptureDriver):
                 if self.on_level and (time.time() - last_level_emit) > 0.08:
                     self.on_level(channel_key, level)
                     last_level_emit = time.time()
+
+                if silero_vad is not None:
+                    for seg_audio in silero_vad.accept(mono_16k):
+                        self._flush_segment(
+                            speaker, channel_key, [seg_audio], len(seg_audio) / TARGET_SAMPLE_RATE, 0.25, min_peak * 0.65
+                        )
+                    continue
 
                 eff_threshold = energy_threshold
                 if is_mic:
@@ -560,11 +693,17 @@ class WindowsWasapiCapture(AudioCaptureDriver):
                     speech_sec = 0.0
 
             channel_on = self.mic_enabled if is_mic else self.loopback_enabled
-            if channel_on and speech_chunks and speech_sec >= min_segment_sec:
-                eff_peak = max(min_peak, (noise_floor or 0.0) * 2.6) if is_mic else min_peak
-                self._flush_segment(
-                    speaker, channel_key, speech_chunks, speech_sec, min_segment_sec, eff_peak
-                )
+            if channel_on:
+                if silero_vad is not None:
+                    for seg_audio in silero_vad.flush():
+                        self._flush_segment(
+                            speaker, channel_key, [seg_audio], len(seg_audio) / TARGET_SAMPLE_RATE, 0.25, min_peak * 0.65
+                        )
+                elif speech_chunks and speech_sec >= min_segment_sec:
+                    eff_peak = max(min_peak, (noise_floor or 0.0) * 2.6) if is_mic else min_peak
+                    self._flush_segment(
+                        speaker, channel_key, speech_chunks, speech_sec, min_segment_sec, eff_peak
+                    )
 
         except Exception as exc:
             logger.exception("Audio capture failed for %s: %s", speaker, exc)
@@ -578,6 +717,7 @@ class WindowsWasapiCapture(AudioCaptureDriver):
                     pass
             if self.on_level:
                 self.on_level(channel_key, 0)
+            self._channel_vad_modes.pop(channel_key, None)
 
     def _flush_segment(
         self,

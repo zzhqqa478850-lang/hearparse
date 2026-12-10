@@ -8,7 +8,7 @@ import threading
 import time
 import wave
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 # Disable hf-xet BEFORE importing huggingface_hub to prevent 0MB download hangs on Windows/mirrors
 os.environ["HF_HUB_DISABLE_XET"] = "1"
@@ -26,6 +26,15 @@ logger = logging.getLogger(__name__)
 
 # Regex to strip any raw special metadata tokens like <|zh|><|NEUTRAL|> if present
 SPECIAL_TOKEN_RE = re.compile(r"<\|[^|]+\|>")
+
+SILERO_VAD_META: Dict[str, Any] = {
+    "key": "silero_vad",
+    "label": "Silero VAD",
+    "repo_id": "csukuangfj/vad",
+    "filename": "silero_vad.onnx",
+    "allow_patterns": ["silero_vad.onnx"],
+    "est_mb": 1.7,
+}
 
 LOCAL_MODELS: Dict[str, Dict[str, Any]] = {
     "sensevoice": {
@@ -59,6 +68,76 @@ def find_bundled_model_dir(model_key: str) -> Optional[Path]:
 
 def list_bundled_models() -> list[str]:
     return [k for k in LOCAL_MODELS if find_bundled_model_dir(k) is not None]
+
+
+def find_silero_vad_model() -> Optional[Path]:
+    """Locates a local `silero_vad.onnx` file (bundled, user models dir, or offline HF cache)."""
+    fname = SILERO_VAD_META["filename"]
+    candidates: List[Path] = []
+    for d in get_bundled_models_dirs():
+        candidates.append(d / "silero_vad" / fname)
+        candidates.append(d / fname)
+    candidates.append(get_user_models_dir() / "silero_vad" / fname)
+    for fp in candidates:
+        try:
+            if fp.is_file() and fp.stat().st_size > 0:
+                return fp
+        except OSError:
+            continue
+
+    # Offline lookup inside HuggingFace hub cache (zero network I/O)
+    try:
+        from huggingface_hub import snapshot_download
+
+        primary_cache = get_hf_cache_dir()
+        cache_candidates = [primary_cache]
+        legacy_cache = Path.home() / ".cache" / "huggingface" / "hub"
+        if legacy_cache != primary_cache:
+            cache_candidates.append(legacy_cache)
+        for cdir in cache_candidates:
+            if not cdir.exists():
+                continue
+            try:
+                snap = snapshot_download(
+                    repo_id=SILERO_VAD_META["repo_id"],
+                    allow_patterns=SILERO_VAD_META["allow_patterns"],
+                    cache_dir=str(cdir),
+                    local_files_only=True,
+                )
+                fp = Path(snap) / fname
+                if fp.is_file() and fp.stat().st_size > 0:
+                    return fp
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def ensure_silero_vad_model(use_hf_mirror: bool = True) -> Optional[Path]:
+    """Best-effort download of `silero_vad.onnx` (~0.6 MB) when not bundled locally."""
+    existing = find_silero_vad_model()
+    if existing is not None:
+        return existing
+    try:
+        from huggingface_hub import snapshot_download
+
+        primary_cache = get_hf_cache_dir()
+        if is_frozen():
+            primary_cache.mkdir(parents=True, exist_ok=True)
+        endpoint = "https://hf-mirror.com" if use_hf_mirror else None
+        snap = snapshot_download(
+            repo_id=SILERO_VAD_META["repo_id"],
+            allow_patterns=SILERO_VAD_META["allow_patterns"],
+            cache_dir=str(primary_cache),
+            endpoint=endpoint,
+        )
+        fp = Path(snap) / SILERO_VAD_META["filename"]
+        if fp.is_file() and fp.stat().st_size > 0:
+            return fp
+    except Exception as exc:
+        logger.info("Silero VAD model auto-fetch skipped (%s); RMS energy fallback remains active.", exc)
+    return None
 
 
 def _calc_repo_downloaded_mb(repo_id: str, cache_dir: Optional[Path] = None) -> float:
@@ -338,14 +417,14 @@ class ASREngine:
             self.status_message = f"本地 {label} 已就绪 [sherpa-onnx · {num_threads}线程极速]"
             self._emit_status()
 
-    def transcribe(self, audio_16k: np.ndarray) -> str:
+    def transcribe(self, audio_16k: np.ndarray, hotwords: Optional[List[str]] = None) -> str:
         if len(audio_16k) < 4000:
             return ""
 
         self.ensure_loaded()
 
         if self.engine == "gemini":
-            return self._transcribe_gemini(audio_16k)
+            return self._transcribe_gemini(audio_16k, hotwords=hotwords)
 
         with self._lock:
             recognizer = self._recognizer
@@ -364,7 +443,7 @@ class ASREngine:
             return ""
         return cleaned
 
-    def _transcribe_gemini(self, audio_16k: np.ndarray) -> str:
+    def _transcribe_gemini(self, audio_16k: np.ndarray, hotwords: Optional[List[str]] = None) -> str:
         import google.generativeai as genai
 
         api_key = os.environ.get("GEMINI_API_KEY", "")
@@ -380,10 +459,19 @@ class ASREngine:
             wf.setframerate(16000)
             wf.writeframes(pcm.tobytes())
 
+        prompt = (
+            "请将这段会议语音准确转写为简体中文（保留英文技术术语）。"
+            "只输出转写文本本身，不要添加任何说明或标点以外的修饰；"
+            "如果只是噪声或无有效人声，直接输出空字符串。"
+        )
+        terms = [str(t).strip() for t in (hotwords or []) if str(t).strip()][:30]
+        if terms:
+            prompt += f"\n常见项目术语/人名（出现近音词时优先采用）：{'、'.join(terms)}"
+
         model = genai.GenerativeModel("gemini-2.0-flash")
         resp = model.generate_content(
             [
-                "请将这段会议语音准确转写为简体中文（保留英文技术术语）。只输出转写文本本身，不要添加任何说明或标点以外的修饰；如果只是噪声或无有效人声，直接输出空字符串。",
+                prompt,
                 {"mime_type": "audio/wav", "data": buf.getvalue()},
             ]
         )

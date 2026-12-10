@@ -383,8 +383,32 @@ def _compact_existing_analysis(analysis: Optional[Dict[str, Any]]) -> str:
         "open_questions": analysis.get("open_questions", []),
         "code_conflicts": analysis.get("code_conflicts", []),
         "confirmed_requirements": analysis.get("confirmed_requirements", []),
+        "rejected_decisions": analysis.get("rejected_decisions", []),
     }
     return json.dumps(slim, ensure_ascii=False)
+
+
+def _format_hotwords_section(hotwords_info: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(hotwords_info, dict):
+        return ""
+    manual = [str(x).strip() for x in (hotwords_info.get("manual") or []) if str(x).strip()]
+    candidates = [str(x).strip() for x in (hotwords_info.get("candidates") or []) if str(x).strip()]
+    lines: List[str] = []
+    if manual:
+        lines.append("- 核心业务术语/人名/表名（语音出现同音字或缩写偏差时优先按此纠偏）：" + "、".join(manual[:40]))
+    if candidates:
+        lines.append("- 工作区自动扫描候选词（目录名/README 标题，供参考）：" + "、".join(candidates[:20]))
+    return "\n".join(lines)
+
+
+def _hotwords_signature(hotwords_info: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(hotwords_info, dict):
+        return ""
+    manual = [str(x).strip() for x in (hotwords_info.get("manual") or []) if str(x).strip()][:40]
+    candidates = [str(x).strip() for x in (hotwords_info.get("candidates") or []) if str(x).strip()][:20]
+    if not manual and not candidates:
+        return ""
+    return json.dumps({"m": manual, "c": candidates}, ensure_ascii=False, separators=(",", ":"))
 
 
 SCHEMA_GUIDE_TEXT = """{
@@ -416,7 +440,17 @@ SCHEMA_GUIDE_TEXT = """{
       "owner_type": "me",
       "owner": "负责人称呼",
       "owner_reason": "对方点名 / 我方认领 / 匹配岗位职责",
-      "content": "双方已敲定的明确需求"
+      "content": "双方已敲定的明确需求",
+      "related_files": ["src/example.py"],
+      "source_entry_ids": [3, 5]
+    }
+  ],
+  "rejected_decisions": [
+    {
+      "id": "d1",
+      "proposal": "讨论过但最终被否决/放弃/推翻的方案",
+      "reason": "否决或暂缓的具体原因",
+      "source_entry_ids": [4, 6]
     }
   ]
 }"""
@@ -430,6 +464,10 @@ def build_cli_prompt(
     existing_analysis: Dict[str, Any],
     is_resume: bool,
     reason: str,
+    *,
+    repo_map: str = "",
+    hotwords_info: Optional[Dict[str, Any]] = None,
+    hotwords_updated: bool = False,
 ) -> str:
     """Builds a tight, read-only prompt for headless CLI turns (returns pure JSON on stdout)."""
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
@@ -438,6 +476,7 @@ def build_cli_prompt(
         for q in (existing_analysis.get("open_questions") or [])
         if isinstance(q, dict) and q.get("resolved") and q.get("id")
     ]
+    hw_section = _format_hotwords_section(hotwords_info)
     if is_resume:
         delta_block = _format_entries(new_entries) if new_entries else "(无新增条目，请复核当前上下文)"
         resolved_note = (
@@ -445,17 +484,25 @@ def build_cli_prompt(
             if resolved_ids
             else ""
         )
+        hw_update_block = ""
+        if hotwords_updated:
+            body = hw_section or "- （用户已清空项目自定义热词，仅按当前对话与代码上下文理解）"
+            hw_update_block = f"\n\n### 更新后的项目热词/术语表（本轮起生效）\n{body}"
         return (
             f"【听析增量更新 · 触发原因：{reason} · 最新条目 #{latest_id}】\n"
             f"保持严格只读（不要修改任何业务代码，也不要运行监听脚本）。"
-            f"结合新增语音，如有涉及新的模块/接口/字段请快速只读查阅工作区代码核实。{resolved_note}\n\n"
+            f"结合新增语音，如有涉及新的模块/接口/字段请快速只读查阅工作区代码核实；"
+            f"若推翻/否决了某项方案请记入 `rejected_decisions`（不要混入 `confirmed_requirements`），"
+            f"已拍板需求尽量附 `related_files` 与 `source_entry_ids` 原话数字编号。{resolved_note}"
+            f"{hw_update_block}\n\n"
             f"### 新增语音转写\n{delta_block}\n\n"
             f"请直接输出更新后的**完整**纯 JSON 对象（不要 markdown 围栏、不要多余解释），"
             f"`last_processed_entry_id` 设为 {latest_id}，字段与上一轮一致。"
         )
 
     recent_entries = all_entries[-80:]
-    tree_preview = list_dir(workspace, ".", depth=2, limit=70)
+    map_block = (repo_map or "").strip() or f"```\n{list_dir(workspace, '.', depth=2, limit=70)}\n```"
+    hw_block = f"\n\n### 项目热词 / 术语表（纠偏参考）\n{hw_section}" if hw_section else ""
     return (
         f"你是「听析 (HearParse)」实时会议需求旁听助手，当前工作区：`{workspace}`。\n\n"
         f"### 硬性规则\n"
@@ -463,15 +510,17 @@ def build_cli_prompt(
         f"**也不要**启动 `hearparse-wait` / `wait_for_meeting_update.py` 监听脚本。\n"
         f"2. **本人身份**：{_format_profile_section(my_profile)}。\n"
         f"3. **双通道角色**：\n"
-        f"   - `[对方发言]` 为对方/需求方（主要需求来源），提炼业务诉求、模糊点、任务指派（注意语音同音字，如把姓名识别为近音字）。\n"
+        f"   - `[对方发言]` 为对方/需求方（主要需求来源），提炼业务诉求、模糊点、任务指派（注意语音同音字，如把姓名或术语识别为近音字）。\n"
         f"   - `[我]` / `[姓名(我)]` 为本人：识别主动认领（`owner_type: \"me\"`）、已追问且对方明确答复的问题（标 `resolved: true` 并沉淀到 `confirmed_requirements`）、核查本人口头技术判断是否有偏差。\n"
         f"   - 若同一时间 `[对方发言]` 与本人发言高度重复（外放串音），以 `[对方发言]` 为准。\n"
-        f"4. **快速查代码**：只查阅与当前讨论直接相关的少量文件（保持快速响应），核对字段/接口/表结构冲突与边界缺口。\n"
-        f"5. **时间戳联动**：在 `open_questions[].reason` 中尽量引用关键原话时间或编号（如 `10:15:20` 或 `#3`）。\n"
-        f"6. **保留已勾选**：已有 `analysis.json` 中 `\"resolved\": true` 的问题必须保留为 `true`。\n"
-        f"7. `owner_type` 仅允许 `\"me\"` / `\"other\"` / `\"unassigned\"`；`priority` 仅允许 `\"high\"`/`\"medium\"`/`\"low\"`；"
+        f"4. **借助 Repo Map 快速查代码**：优先根据下方项目结构索引直奔目标文件，只查阅与当前讨论直接相关的少量文件（保持快速响应），核对字段/接口/表结构冲突与边界缺口。\n"
+        f"5. **溯源与原话编号**：在 `open_questions[].reason` 中尽量引用原话时间或编号（如 `10:15:20` 或 `#3`）；在 `confirmed_requirements[]` 中尽量填写关联代码路径 `related_files` 和原话数字 ID 数组 `source_entry_ids`。\n"
+        f"6. **沉淀被否决方案**：讨论过但最终被明确否决、推翻、砍掉或放弃的方案，写入 `rejected_decisions[]`（含 `proposal`、`reason`、`source_entry_ids`），切勿混入 `confirmed_requirements[]`。\n"
+        f"7. **保留已勾选**：已有 `analysis.json` 中 `\"resolved\": true` 的问题必须保留为 `true`。\n"
+        f"8. `owner_type` 仅允许 `\"me\"` / `\"other\"` / `\"unassigned\"`；`priority` 仅允许 `\"high\"`/`\"medium\"`/`\"low\"`；"
         f"`severity` 仅允许 `\"error\"`/`\"warning\"`/`\"info\"`。\n\n"
-        f"### 工作区顶层目录概览\n```\n{tree_preview}\n```\n\n"
+        f"### 工作区 Repo Map 摘要\n{map_block}"
+        f"{hw_block}\n\n"
         f"### 已有分析结果\n```json\n{_compact_existing_analysis(existing_analysis)}\n```\n\n"
         f"### 会议语音转写（最近 {len(recent_entries)} 条，最新 #{latest_id}）\n{_format_entries(recent_entries)}\n\n"
         f"### 本轮新增发言（触发原因：{reason}）\n"
@@ -489,24 +538,29 @@ def build_api_messages(
     reason: str,
     use_tools: bool,
     extra_code_context: str = "",
+    *,
+    repo_map: str = "",
+    hotwords_info: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
     recent_entries = all_entries[-80:]
-    tree_preview = list_dir(workspace, ".", depth=2, limit=80)
+    map_block = (repo_map or "").strip() or f"```\n{list_dir(workspace, '.', depth=2, limit=80)}\n```"
+    hw_section = _format_hotwords_section(hotwords_info)
     tool_hint = (
-        "你可以调用只读工具 `list_dir`、`search_code`、`read_file` 快速核查工作区真实代码（尽量精简在 1-4 次调用内完成，以保证会议实时性）。"
+        "优先利用用户消息中的 Repo Map 摘要直接定位文件，仅在必要时调用只读工具 `read_file`/`search_code`/`list_dir` 核查真实代码（尽量精简在 1-4 次调用内完成，避免重复盲目扫目录）。"
         if use_tools
-        else "请结合下面提供的工作区目录与关键词检索片段直接进行分析。"
+        else "请结合下面提供的工作区 Repo Map 摘要与关键词检索片段直接进行分析。"
     )
     sys_msg = (
         "你是「听析 (HearParse)」实时会议需求旁听助手。\n"
         f"本人身份：{_format_profile_section(my_profile)}。\n"
         "双通道角色规则：\n"
-        "- `[对方发言]` 为对方/需求方（主要需求来源）；识别任务指派时注意中文语音转写可能出现的同音字。\n"
+        "- `[对方发言]` 为对方/需求方（主要需求来源）；识别任务指派与技术名词时注意结合项目热词纠偏中文语音同音字。\n"
         "- `[我]` 或 `[姓名(我)]` 为本人：识别主动认领（`owner_type: \"me\"`）、已追问并获明确答复的问题（标 `resolved: true` 并沉淀到 `confirmed_requirements`），并核实本人口头技术判断。\n"
         "- 同一时刻双通道高度重复的句子视为外放回声，以 `[对方发言]` 为准。\n"
         "- 已有 `open_questions` 中 `\"resolved\": true` 的条目必须保留为 `true`。\n"
-        "- 在 `open_questions[].reason` 中尽量附上原话编号（如 `#3`）或时间戳（如 `10:15:20`）以便界面联动跳转。\n"
+        "- 讨论过但最终被否决/推翻/砍掉的方案记入 `rejected_decisions[]`（含 `proposal`、`reason`、`source_entry_ids`），不要混入 `confirmed_requirements[]`。\n"
+        "- 在 `open_questions[].reason` 中尽量附上原话编号（如 `#3`）或时间戳（如 `10:15:20`）；在 `confirmed_requirements[]` 中尽量填写 `related_files` 与 `source_entry_ids`。\n"
         f"- {tool_hint}\n"
         "- 最终回复**必须只输出一个纯 JSON 对象**（不要 Markdown 代码块外的多余文字），字段严格符合：\n"
         f"{SCHEMA_GUIDE_TEXT}"
@@ -514,8 +568,10 @@ def build_api_messages(
     user_parts = [
         f"工作区：{workspace.name} (`{workspace}`)",
         f"触发原因：{reason} · 最新条目：#{latest_id}",
-        f"### 目录概览\n```\n{tree_preview}\n```",
+        f"### 工作区 Repo Map 摘要\n{map_block}",
     ]
+    if hw_section:
+        user_parts.append(f"### 项目热词 / 术语表（纠偏参考）\n{hw_section}")
     if extra_code_context:
         user_parts.append(f"### 自动代码检索片段\n{extra_code_context}")
     user_parts.extend([
@@ -552,6 +608,7 @@ class ManagedAIRunner:
         self._turns_completed: int = 0
         self._connected_workspace: str = ""
         self._cli_session_id: str = ""
+        self._last_cli_hotwords_sig: str = ""
         self._active_proc: Optional[asyncio.subprocess.Process] = None
 
         self._trigger_event: Optional[asyncio.Event] = None
@@ -810,6 +867,7 @@ class ManagedAIRunner:
         self._last_error = ""
         self._connected_workspace = str(ws)
         self._cli_session_id = ""
+        self._last_cli_hotwords_sig = ""
         self._trigger_event = asyncio.Event()
         self._pending_reason = ""
 
@@ -871,6 +929,7 @@ class ManagedAIRunner:
         self._state = "stopped"
         self._pending_reason = ""
         self._cli_session_id = ""
+        self._last_cli_hotwords_sig = ""
 
         if self._trigger_event is not None:
             self._trigger_event.set()
@@ -913,6 +972,7 @@ class ManagedAIRunner:
         await self._terminate_active_proc()
         self._connected_workspace = new_str
         self._cli_session_id = ""
+        self._last_cli_hotwords_sig = ""
         self._state = "listening"
         self._last_error = ""
         self._write_heartbeat("listening", new_workspace)
@@ -922,6 +982,7 @@ class ManagedAIRunner:
     def on_session_cleared(self) -> None:
         """Resets CLI session context when starting a brand-new meeting."""
         self._cli_session_id = ""
+        self._last_cli_hotwords_sig = ""
         if self._active:
             self._log("已清空会议记录，下轮将开启全新分析上下文")
 
@@ -998,15 +1059,38 @@ class ManagedAIRunner:
 
         analysis_file = ws / ".meeting-copilot" / "analysis.json"
         mtime_before = analysis_file.stat().st_mtime if analysis_file.exists() else 0.0
+        hotwords_info = await asyncio.to_thread(self._ws_mgr.get_workspace_hotwords, ws)
+        repo_map_holder: Dict[str, Optional[str]] = {"text": None}
+
+        async def _get_repo_map_text() -> str:
+            if repo_map_holder["text"] is None:
+                info = await asyncio.to_thread(self._ws_mgr.get_repo_map, ws)
+                repo_map_holder["text"] = str((info or {}).get("text") or "")
+            return repo_map_holder["text"] or ""
 
         try:
             if self._engine == "cli":
                 candidate, detail_note = await self._execute_cli_turn(
-                    ws, my_profile, all_entries, new_entries, existing, reason
+                    ws,
+                    my_profile,
+                    all_entries,
+                    new_entries,
+                    existing,
+                    reason,
+                    hotwords_info=hotwords_info,
+                    get_repo_map_text=_get_repo_map_text,
                 )
             elif self._engine == "api":
+                repo_map_text = await _get_repo_map_text()
                 candidate, detail_note = await self._execute_api_turn(
-                    ws, my_profile, all_entries, new_entries, existing, reason
+                    ws,
+                    my_profile,
+                    all_entries,
+                    new_entries,
+                    existing,
+                    reason,
+                    repo_map=repo_map_text,
+                    hotwords_info=hotwords_info,
                 )
             else:
                 raise RuntimeError(f"未知引擎类型: {self._engine}")
@@ -1035,8 +1119,9 @@ class ManagedAIRunner:
                 q_cnt = sum(1 for q in merged["open_questions"] if not q.get("resolved"))
                 c_cnt = len(merged["code_conflicts"])
                 r_cnt = len(merged["confirmed_requirements"])
+                rj_cnt = len(merged.get("rejected_decisions") or [])
                 extra = f" · {detail_note}" if detail_note else ""
-                self._log(f"完成分析（{elapsed:.1f}s{extra}）：{q_cnt} 待追问 / {c_cnt} 冲突 / {r_cnt} 需求")
+                self._log(f"完成分析（{elapsed:.1f}s{extra}）：{q_cnt} 待追问 / {c_cnt} 冲突 / {r_cnt} 需求 / {rj_cnt} 已否决")
             elif mtime_after > mtime_before:
                 # Fallback: CLI agent directly updated analysis.json itself
                 self._sync_cursor(ws, latest_id)
@@ -1227,14 +1312,31 @@ class ManagedAIRunner:
         new_entries: List[Dict[str, Any]],
         existing: Dict[str, Any],
         reason: str,
+        *,
+        hotwords_info: Optional[Dict[str, Any]] = None,
+        get_repo_map_text: Optional[Callable[[], Any]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         provider = self._provider
         use_resume = bool(self._cli_session_id and provider in ("agy", "claude", "codex"))
         use_schema = provider in ("agy", "claude")
+        hw_sig = _hotwords_signature(hotwords_info)
 
         for attempt in range(2):
+            repo_map_text = ""
+            if not use_resume and get_repo_map_text is not None:
+                repo_map_text = await get_repo_map_text()
+            hw_updated = bool(use_resume and hw_sig != self._last_cli_hotwords_sig)
             prompt_text = build_cli_prompt(
-                ws, my_profile, all_entries, new_entries, existing, is_resume=use_resume, reason=reason
+                ws,
+                my_profile,
+                all_entries,
+                new_entries,
+                existing,
+                is_resume=use_resume,
+                reason=reason,
+                repo_map=repo_map_text,
+                hotwords_info=hotwords_info,
+                hotwords_updated=hw_updated,
             )
             argv, via_stdin = self._build_cli_argv(
                 provider, ws, prompt_text, use_resume=use_resume, use_schema=use_schema
@@ -1246,6 +1348,7 @@ class ManagedAIRunner:
                 self._cli_session_id = sid
 
             if rc == 0 and parsed is not None:
+                self._last_cli_hotwords_sig = hw_sig
                 note = "续聊" if use_resume else "新会话"
                 return parsed, note
 
@@ -1254,6 +1357,7 @@ class ManagedAIRunner:
             if attempt == 0 and use_resume and rc != 0:
                 self._log("续接会话失败，自动改为新会话重试")
                 self._cli_session_id = ""
+                self._last_cli_hotwords_sig = ""
                 use_resume = False
                 continue
             if attempt == 0 and use_schema and rc != 0 and ("json-schema" in combined or "unknown flag" in combined or "unknown option" in combined):
@@ -1296,6 +1400,9 @@ class ManagedAIRunner:
         new_entries: List[Dict[str, Any]],
         existing: Dict[str, Any],
         reason: str,
+        *,
+        repo_map: str = "",
+        hotwords_info: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         cfg = self._ws_mgr.config
         ok, err = self.is_api_configured(cfg)
@@ -1310,7 +1417,17 @@ class ManagedAIRunner:
         if enable_tools:
             try:
                 return await self._run_api_tool_loop(
-                    url, api_key, model, ws, my_profile, all_entries, new_entries, existing, reason
+                    url,
+                    api_key,
+                    model,
+                    ws,
+                    my_profile,
+                    all_entries,
+                    new_entries,
+                    existing,
+                    reason,
+                    repo_map=repo_map,
+                    hotwords_info=hotwords_info,
                 )
             except _APIHTTPError as exc:
                 low = exc.body.lower()
@@ -1325,7 +1442,16 @@ class ManagedAIRunner:
         delta_text = "\n".join(str(e.get("text", "")) for e in (new_entries or all_entries[-20:]))
         kw_ctx = await asyncio.to_thread(gather_keyword_context, ws, delta_text)
         messages = build_api_messages(
-            ws, my_profile, all_entries, new_entries, existing, reason, use_tools=False, extra_code_context=kw_ctx
+            ws,
+            my_profile,
+            all_entries,
+            new_entries,
+            existing,
+            reason,
+            use_tools=False,
+            extra_code_context=kw_ctx,
+            repo_map=repo_map,
+            hotwords_info=hotwords_info,
         )
         payload: Dict[str, Any] = {
             "model": model,
@@ -1352,9 +1478,20 @@ class ManagedAIRunner:
         new_entries: List[Dict[str, Any]],
         existing: Dict[str, Any],
         reason: str,
+        *,
+        repo_map: str = "",
+        hotwords_info: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         messages = build_api_messages(
-            ws, my_profile, all_entries, new_entries, existing, reason, use_tools=True
+            ws,
+            my_profile,
+            all_entries,
+            new_entries,
+            existing,
+            reason,
+            use_tools=True,
+            repo_map=repo_map,
+            hotwords_info=hotwords_info,
         )
         max_rounds = 6
         tool_calls_used = 0

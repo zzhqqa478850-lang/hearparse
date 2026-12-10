@@ -17,21 +17,26 @@ from pydantic import BaseModel
 
 from backend.ai_runner import ManagedAIRunner
 from backend.antigravity_bridge import AntigravityBridge
-from backend.asr_engine import ASREngine, list_bundled_models
+from backend.asr_engine import ASREngine, ensure_silero_vad_model, find_silero_vad_model, list_bundled_models
 from backend.audio_capture import AudioCaptureManager, SpeechSegment
 from backend.extensions import load_optional_extensions
 from backend.telemetry import TelemetryClient
 from backend.paths import (
     APP_DISPLAY_NAME,
     APP_NAME,
+    GITHUB_RELEASES_API_URL,
+    GITHUB_RELEASES_URL,
+    GITHUB_REPO,
     get_bundle_dir,
     get_frontend_html,
     get_icon_ico,
     get_platform_key,
     get_version,
     is_frozen,
+    is_newer_version,
 )
 from backend.workspace_sync import WorkspaceSyncManager
+from backend.workspace_tools import read_file_structured
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,6 +60,73 @@ _hotkey_state: Dict[str, Any] = {
 }
 _last_watcher_analysis_mtime: float = 0.0
 _last_watcher_prd_mtime: float = 0.0
+_UPDATE_CACHE_TTL_SEC = 6 * 3600.0
+_update_cache: Dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def _safe_release_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip()
+    prefix = f"https://github.com/{GITHUB_REPO}/"
+    return url if url.startswith(prefix) else GITHUB_RELEASES_URL
+
+
+async def _fetch_latest_release(force: bool = False) -> Dict[str, Any]:
+    current = get_version()
+    dismissed = str(workspace_mgr.config.get("dismissed_update_version", "") or "").strip().lstrip("vV")
+    base: Dict[str, Any] = {
+        "checked": False,
+        "current_version": current,
+        "latest_version": "",
+        "has_update": False,
+        "dismissed": False,
+        "release_url": GITHUB_RELEASES_URL,
+        "release_name": "",
+        "published_at": "",
+    }
+    if os.environ.get("HEARPARSE_DISABLE_UPDATE_CHECK", "").strip() in ("1", "true", "TRUE", "yes"):
+        return base
+
+    now = time.monotonic()
+    cached = _update_cache.get("data")
+    if not force and isinstance(cached, dict) and (now - float(_update_cache.get("ts", 0.0))) < _UPDATE_CACHE_TTL_SEC:
+        res = dict(cached)
+        latest_clean = str(res.get("latest_version") or "").lstrip("vV")
+        res["dismissed"] = bool(res.get("has_update") and dismissed and latest_clean == dismissed)
+        return res
+
+    try:
+        import httpx
+
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"{APP_NAME}/{current}",
+        }
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+            resp = await client.get(GITHUB_RELEASES_API_URL, headers=headers)
+        if resp.status_code != 200:
+            return base
+        payload = resp.json()
+        if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
+            return {**base, "checked": True}
+        tag = str(payload.get("tag_name") or "").strip()
+        latest_clean = tag.lstrip("vV")
+        has_upd = bool(latest_clean and is_newer_version(latest_clean, current))
+        result = {
+            "checked": True,
+            "current_version": current,
+            "latest_version": latest_clean,
+            "has_update": has_upd,
+            "dismissed": bool(has_upd and dismissed and latest_clean == dismissed),
+            "release_url": _safe_release_url(str(payload.get("html_url") or "")),
+            "release_name": str(payload.get("name") or tag).strip()[:80],
+            "published_at": str(payload.get("published_at") or "").strip()[:32],
+        }
+        _update_cache["ts"] = now
+        _update_cache["data"] = dict(result)
+        return result
+    except Exception:
+        # Silent degradation when offline, timed out, or behind firewall
+        return base
 
 
 def set_folder_picker(picker: Optional[Callable[[str], str]]) -> None:
@@ -224,7 +296,12 @@ def _asr_worker_loop() -> None:
                 continue
 
             prev_status = asr_engine.status
-            text = asr_engine.transcribe(seg.audio)
+            asr_hotwords = (
+                workspace_mgr.get_workspace_hotwords(allow_sync_scan=False).get("effective")
+                if asr_engine.engine == "gemini"
+                else None
+            )
+            text = asr_engine.transcribe(seg.audio, hotwords=asr_hotwords)
             if asr_engine.status != prev_status:
                 broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
 
@@ -376,6 +453,15 @@ class SettingsReq(BaseModel):
     quick_hotkey: Optional[str] = None
     prompt_on_stop: Optional[bool] = None
     telemetry_enabled: Optional[bool] = None
+    workspace_hotwords: Optional[Any] = None
+
+
+class HotwordsUpdateReq(BaseModel):
+    hotwords: Any = ""
+
+
+class UpdateDismissReq(BaseModel):
+    version: str = ""
 
 
 class SessionClearReq(BaseModel):
@@ -444,6 +530,7 @@ async def serve_favicon():
 
 @app.get("/api/version")
 async def get_app_version():
+    audio_st = audio_mgr.get_status()
     return {
         "name": APP_NAME,
         "display_name": APP_DISPLAY_NAME,
@@ -451,8 +538,23 @@ async def get_app_version():
         "platform": get_platform_key(),
         "frozen": is_frozen(),
         "audio_driver": audio_mgr.platform_name,
+        "vad_backend": audio_st.get("vad_backend", "rms-fallback"),
+        "vad_model_available": bool(audio_st.get("vad_model_available", False)),
         "bundled_models": list_bundled_models(),
     }
+
+
+@app.get("/api/update/check")
+async def check_for_update(force: bool = False):
+    """Quietly checks GitHub Releases for a newer stable tag; always returns HTTP 200."""
+    return await _fetch_latest_release(force=force)
+
+
+@app.post("/api/update/dismiss")
+async def dismiss_update(req: UpdateDismissReq):
+    ver = str(req.version or "").strip().lstrip("vV")[:32]
+    workspace_mgr.update_settings({"dismissed_update_version": ver})
+    return {"ok": True, "dismissed_update_version": ver}
 
 
 @app.post("/api/desktop/activate")
@@ -538,8 +640,9 @@ async def get_state():
         "frozen": is_frozen(),
     }
     if state["current_workspace"]:
+        hw = state.get("hotwords")
         state["short_command"] = bridge.build_short_command(state["current_workspace"])
-        state["full_prompt"] = bridge.build_prompt(state["current_workspace"], state.get("my_profile"))
+        state["full_prompt"] = bridge.build_prompt(state["current_workspace"], state.get("my_profile"), hotwords=hw)
     else:
         state["short_command"] = ""
         state["full_prompt"] = ""
@@ -555,7 +658,9 @@ async def select_workspace(req: WorkspaceSelectReq):
         snapshot["agent_status"] = workspace_mgr.get_agent_status()
         snapshot["ai_runner"] = ai_runner.get_status()
         snapshot["short_command"] = bridge.build_short_command(snapshot["current_workspace"])
-        snapshot["full_prompt"] = bridge.build_prompt(snapshot["current_workspace"], snapshot.get("my_profile"))
+        snapshot["full_prompt"] = bridge.build_prompt(
+            snapshot["current_workspace"], snapshot.get("my_profile"), hotwords=snapshot.get("hotwords")
+        )
         await broadcast({"type": "workspace_changed", "state": snapshot})
         return snapshot
     except ValueError as exc:
@@ -595,9 +700,84 @@ async def browse_workspace():
     snapshot["agent_status"] = workspace_mgr.get_agent_status()
     snapshot["ai_runner"] = ai_runner.get_status()
     snapshot["short_command"] = bridge.build_short_command(snapshot["current_workspace"])
-    snapshot["full_prompt"] = bridge.build_prompt(snapshot["current_workspace"], snapshot.get("my_profile"))
+    snapshot["full_prompt"] = bridge.build_prompt(
+        snapshot["current_workspace"], snapshot.get("my_profile"), hotwords=snapshot.get("hotwords")
+    )
     await broadcast({"type": "workspace_changed", "state": snapshot})
     return {"cancelled": False, "state": snapshot}
+
+
+@app.get("/api/workspace/hotwords")
+async def get_workspace_hotwords():
+    if not workspace_mgr.current_workspace:
+        return {"workspace": "", "manual": [], "manual_text": "", "candidates": [], "effective": []}
+    return await asyncio.to_thread(workspace_mgr.get_workspace_hotwords, allow_sync_scan=True)
+
+
+@app.post("/api/workspace/hotwords")
+async def update_workspace_hotwords(req: HotwordsUpdateReq):
+    try:
+        hw = await asyncio.to_thread(workspace_mgr.set_workspace_hotwords, req.hotwords)
+        await broadcast({"type": "hotwords_updated", "hotwords": hw})
+        return hw
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/workspace/repo-map")
+async def get_workspace_repo_map(include_text: bool = False):
+    if not workspace_mgr.current_workspace:
+        info: Dict[str, Any] = {
+            "workspace": "",
+            "ready": False,
+            "tree_count": 0,
+            "key_file_count": 0,
+            "truncated": False,
+            "chars": 0,
+            "generated_at": "",
+            "elapsed_ms": 0,
+        }
+        if include_text:
+            info["text"] = ""
+        return info
+    if include_text:
+        return await asyncio.to_thread(workspace_mgr.get_repo_map, allow_sync=True)
+    return workspace_mgr.get_repo_map_status()
+
+
+@app.post("/api/workspace/repo-map/refresh")
+async def refresh_workspace_repo_map():
+    try:
+        repo_map_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index)
+        await broadcast({"type": "repo_map_updated", "repo_map": repo_map_meta, "hotwords": hw})
+        return {"ok": True, "repo_map": repo_map_meta, "hotwords": hw}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/workspace/file")
+async def preview_workspace_file(
+    path: str,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+):
+    ws = workspace_mgr.current_workspace
+    if not ws:
+        raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
+    try:
+        return await asyncio.to_thread(
+            read_file_structured,
+            ws,
+            path,
+            start_line=start_line,
+            end_line=end_line,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/settings")
@@ -618,17 +798,20 @@ async def update_settings(req: SettingsReq):
     pub_settings = workspace_mgr.get_public_settings()
     runner_status = ai_runner.get_status()
     tel_status = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+    hw = workspace_mgr.get_workspace_hotwords(allow_sync_scan=False)
     await broadcast({"type": "asr_status", "asr": status})
     await broadcast({
         "type": "profile_updated",
         "my_profile": my_profile,
         "settings": pub_settings,
+        "hotwords": hw,
         "ai_runner": runner_status,
         "hotkey": hk_status,
         "telemetry": tel_status,
     })
     return {
         "settings": pub_settings,
+        "hotwords": hw,
         "asr": status,
         "my_profile": my_profile,
         "ai_runner": runner_status,
@@ -656,6 +839,9 @@ def _preload_asr_background() -> None:
             asr_engine.status_message = f"正在加载本地模型 ({asr_engine.local_model})..."
             broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
             asr_engine.ensure_loaded()
+            if asr_engine.engine == "sherpa-onnx" and find_silero_vad_model() is None:
+                if ensure_silero_vad_model(use_hf_mirror=asr_engine.use_hf_mirror) is not None:
+                    broadcast_threadsafe({"type": "audio_status", "audio": audio_mgr.get_status()})
         except Exception as exc:
             logger.exception("ASR preload failed: %s", exc)
             asr_engine.status = "error"
@@ -999,11 +1185,12 @@ async def get_agent_guides():
         raise HTTPException(status_code=400, detail="请先选择一个工作区")
     ws = str(workspace_mgr.current_workspace)
     prof = workspace_mgr.get_my_profile()
+    hw = await asyncio.to_thread(workspace_mgr.get_workspace_hotwords, allow_sync_scan=True)
     return {
         "workspace": ws,
         "workspace_name": workspace_mgr.current_workspace.name,
         "auto_create_available": bridge.get_capabilities()["auto_create_available"],
-        "agent_guides": bridge.build_agent_guides(ws, prof),
+        "agent_guides": bridge.build_agent_guides(ws, prof, hotwords=hw),
     }
 
 
@@ -1011,10 +1198,12 @@ async def get_agent_guides():
 async def launch_antigravity():
     if not workspace_mgr.current_workspace:
         raise HTTPException(status_code=400, detail="请先选择一个工作区")
+    hw = await asyncio.to_thread(workspace_mgr.get_workspace_hotwords, allow_sync_scan=True)
     result = await bridge.create_conversation(
         str(workspace_mgr.current_workspace),
         workspace_mgr.current_workspace.name,
         workspace_mgr.get_my_profile(),
+        hotwords=hw,
     )
     if result.get("conversation_id"):
         workspace_mgr.record_conversation_id(result["conversation_id"])

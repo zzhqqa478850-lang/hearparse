@@ -14,13 +14,36 @@ Separates three completely independent locations:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 APP_NAME = "HearParse"
 APP_DISPLAY_NAME = "听析"
-DEFAULT_VERSION = "1.0.0"
+DEFAULT_VERSION = "1.1.0"
+GITHUB_REPO = "zzhqqa478850-lang/hearparse"
+GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+_SEMVER_RE = re.compile(r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+
+
+def parse_version_tuple(version_str: str) -> Optional[Tuple[int, int, int]]:
+    """Extracts a comparable `(major, minor, patch)` tuple from strings like `v1.1.0` or `1.2`."""
+    m = _SEMVER_RE.match(str(version_str or ""))
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
+
+
+def is_newer_version(latest: str, current: str) -> bool:
+    """Returns True strictly when `latest` has a higher numeric semver than `current`."""
+    lt = parse_version_tuple(latest)
+    ct = parse_version_tuple(current)
+    if lt is None or ct is None:
+        return False
+    return lt > ct
 
 
 def is_frozen() -> bool:

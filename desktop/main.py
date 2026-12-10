@@ -370,28 +370,512 @@ def run_desktop(port_arg: Optional[int] = None, no_tray: bool = False) -> int:
     quitting = threading.Event()
     tray_hint_shown = False
     tray_icon_holder: dict[str, Any] = {"icon": None}
+    use_frameless = sys.platform == "win32"
 
+    class _DesktopWindowApi:
+        """Bridge exposed to frontend/index.html for integrated Win11 window chrome."""
+
+        def __init__(self) -> None:
+            self._window: Any = None
+            self._resize_origin: tuple[int, int, int, int, int, int, int, int] | None = None
+            self._pending_resize = False
+            self._pending_dir = ""
+            self._is_on_top = False
+            self._is_compact = False
+            self._compact_auto_pinned = False
+            self._normal_bounds: tuple[int, int, int, int, bool] | None = None
+            self._normal_min_size: tuple[int, int] | None = None
+
+        def _bind(self, win: Any) -> None:
+            self._window = win
+
+        def _invoke_ui(self, fn: Any) -> None:
+            win = self._window
+            if win is None:
+                return
+            form = getattr(win, "native", None)
+            if form is None:
+                try:
+                    fn(None)
+                except Exception:
+                    logger.debug("Window action fallback failed", exc_info=True)
+                return
+            try:
+                from System import Action
+
+                def _wrapped() -> None:
+                    try:
+                        if not getattr(form, "IsDisposed", False):
+                            fn(form)
+                    except Exception:
+                        logger.debug("Window UI callback error", exc_info=True)
+
+                form.BeginInvoke(Action(_wrapped))
+            except Exception:
+                logger.debug("BeginInvoke failed", exc_info=True)
+
+        @staticmethod
+        def _hwnd(form: Any) -> int:
+            try:
+                return int(form.Handle.ToInt64())
+            except Exception:
+                return int(form.Handle.ToInt32())
+
+        @staticmethod
+        def _set_win11_corners(hwnd: int, maximized: bool) -> None:
+            if sys.platform != "win32" or not hwnd:
+                return
+            try:
+                import ctypes
+
+                dwm = ctypes.windll.dwmapi
+                # DWMWA_WINDOW_CORNER_PREFERENCE = 33; 1 = DONOTROUND, 2 = ROUND
+                pref = ctypes.c_int(1 if maximized else 2)
+                dwm.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd),
+                    ctypes.c_uint(33),
+                    ctypes.byref(pref),
+                    ctypes.sizeof(pref),
+                )
+            except Exception:
+                pass
+
+        @staticmethod
+        def _sync_working_area(form: Any) -> None:
+            try:
+                import System.Drawing as Drawing
+                import System.Windows.Forms as WinForms
+
+                scr = WinForms.Screen.FromHandle(form.Handle)
+                wa = scr.WorkingArea
+                sb = scr.Bounds
+                form.MaximizedBounds = Drawing.Rectangle(
+                    int(wa.X - sb.X),
+                    int(wa.Y - sb.Y),
+                    int(wa.Width),
+                    int(wa.Height),
+                )
+            except Exception:
+                pass
+
+        def _notify_js_maximized(self, is_max: bool) -> None:
+            win = self._window
+            if win is None:
+                return
+            try:
+                val = "true" if is_max else "false"
+                win.evaluate_js(f"window.__hpSetMaximized && window.__hpSetMaximized({val})")
+            except Exception:
+                pass
+
+        def _apply_chrome(self) -> None:
+            if not use_frameless:
+                return
+
+            def _apply(form: Any) -> None:
+                if form is None:
+                    return
+                import ctypes
+                import ctypes.wintypes as wt
+                import System.Windows.Forms as WinForms
+
+                hwnd = self._hwnd(form)
+                user32 = ctypes.windll.user32
+                user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+                user32.GetWindowLongW.restype = wt.LONG
+                user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, wt.LONG]
+                user32.SetWindowLongW.restype = wt.LONG
+                user32.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+                user32.SendMessageW.restype = ctypes.c_ssize_t
+                user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+                user32.SetWindowPos.restype = wt.BOOL
+                GWL_STYLE = -16
+                WS_MINIMIZEBOX = 0x00020000
+                WS_MAXIMIZEBOX = 0x00010000
+                WS_SYSMENU = 0x00080000
+                style = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
+                new_style = style | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
+                if new_style != style:
+                    user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+                self._sync_working_area(form)
+                is_max = form.WindowState == WinForms.FormWindowState.Maximized
+                self._set_win11_corners(hwnd, is_max)
+
+            self._invoke_ui(_apply)
+
+        def _sync_state(self, is_max: bool) -> None:
+            if use_frameless:
+                def _upd(form: Any) -> None:
+                    if form is None:
+                        return
+                    self._sync_working_area(form)
+                    self._set_win11_corners(self._hwnd(form), is_max)
+
+                self._invoke_ui(_upd)
+            self._notify_js_maximized(is_max)
+
+        @staticmethod
+        def _scale_px(form: Any, logical_px: int) -> int:
+            dpi = 96
+            if form is not None:
+                try:
+                    raw = int(getattr(form, "DeviceDpi", 96) or 96)
+                    dpi = max(96, min(384, raw))
+                except Exception:
+                    dpi = 96
+            return max(1, int(round(logical_px * dpi / 96.0)))
+
+        def _notify_js_flags(self, is_max: Optional[bool] = None) -> None:
+            win = self._window
+            if win is None:
+                return
+            payload: dict[str, Any] = {
+                "desktop": use_frameless,
+                "on_top": self._is_on_top,
+                "compact": self._is_compact,
+            }
+            if is_max is not None:
+                payload["maximized"] = bool(is_max)
+
+            def _push() -> None:
+                try:
+                    encoded = json.dumps(payload)
+                    win.evaluate_js(f"window.__hpSetWindowFlags && window.__hpSetWindowFlags({encoded})")
+                except Exception:
+                    pass
+
+            threading.Thread(target=_push, daemon=True).start()
+
+        def _apply_topmost(self, form: Any, enabled: bool) -> None:
+            flag = bool(enabled)
+            if form is not None and sys.platform == "win32":
+                form.TopMost = flag
+            elif self._window is not None:
+                self._window.on_top = flag
+
+        def _exit_compact_on_form(self, form: Any, *, restore_bounds: bool) -> bool:
+            """Resets compact minimum size (and optionally saved bounds). Returns restored maximized state."""
+            import ctypes
+            import System.Drawing as Drawing
+            import System.Windows.Forms as WinForms
+
+            was_max = False
+            self._is_compact = False
+            if self._normal_min_size is not None:
+                mw, mh = self._normal_min_size
+            else:
+                mw, mh = self._scale_px(form, 960), self._scale_px(form, 620)
+            form.MinimumSize = Drawing.Size(int(mw), int(mh))
+            saved = self._normal_bounds
+            self._normal_bounds = None
+            if restore_bounds and saved is not None:
+                sx, sy, sw, sh, was_max = saved
+                scr = WinForms.Screen.FromHandle(form.Handle)
+                wa = scr.WorkingArea
+                nw = max(int(mw), min(int(sw), int(wa.Width)))
+                nh = max(int(mh), min(int(sh), int(wa.Height)))
+                nx = max(int(wa.Left), min(int(sx), int(wa.Right - nw)))
+                ny = max(int(wa.Top), min(int(sy), int(wa.Bottom - nh)))
+                hwnd = self._hwnd(form)
+                form.WindowState = WinForms.FormWindowState.Normal
+                ctypes.windll.user32.SetWindowPos(hwnd, 0, nx, ny, nw, nh, 0x0014)
+                if was_max:
+                    self._sync_working_area(form)
+                    form.WindowState = WinForms.FormWindowState.Maximized
+                self._set_win11_corners(hwnd, was_max)
+            if self._compact_auto_pinned:
+                self._compact_auto_pinned = False
+                self._is_on_top = False
+                self._apply_topmost(form, False)
+            return was_max
+
+        def get_state(self) -> dict[str, bool]:
+            win = self._window
+            form = getattr(win, "native", None) if win is not None else None
+            is_max = False
+            if form is not None and sys.platform == "win32":
+                try:
+                    import System.Windows.Forms as WinForms
+
+                    is_max = form.WindowState == WinForms.FormWindowState.Maximized
+                except Exception:
+                    pass
+            return {
+                "desktop": use_frameless,
+                "maximized": bool(is_max),
+                "on_top": bool(self._is_on_top),
+                "compact": bool(self._is_compact),
+            }
+
+        def set_on_top(self, enabled: bool) -> dict[str, bool]:
+            flag = bool(enabled)
+            self._is_on_top = flag
+            self._compact_auto_pinned = False
+
+            def _pin(form: Any) -> None:
+                self._apply_topmost(form, flag)
+                self._notify_js_flags()
+
+            self._invoke_ui(_pin)
+            return {"desktop": use_frameless, "on_top": self._is_on_top, "compact": self._is_compact}
+
+        def toggle_on_top(self) -> dict[str, bool]:
+            return self.set_on_top(not self._is_on_top)
+
+        def set_compact_mode(self, enabled: bool) -> dict[str, bool]:
+            target = bool(enabled)
+            if target == self._is_compact:
+                self._notify_js_flags()
+                return {"desktop": use_frameless, "on_top": self._is_on_top, "compact": self._is_compact}
+
+            def _apply_compact(form: Any) -> None:
+                if form is None or sys.platform != "win32":
+                    self._is_compact = target
+                    self._notify_js_flags()
+                    return
+                import ctypes
+                import System.Drawing as Drawing
+                import System.Windows.Forms as WinForms
+
+                hwnd = self._hwnd(form)
+                scr = WinForms.Screen.FromHandle(form.Handle)
+                wa = scr.WorkingArea
+                if target:
+                    if self._normal_min_size is None:
+                        cur_mw = int(form.MinimumSize.Width or 0)
+                        cur_mh = int(form.MinimumSize.Height or 0)
+                        self._normal_min_size = (
+                            cur_mw if cur_mw > 0 else self._scale_px(form, 960),
+                            cur_mh if cur_mh > 0 else self._scale_px(form, 620),
+                        )
+                    was_max = form.WindowState == WinForms.FormWindowState.Maximized
+                    if was_max:
+                        rb = form.RestoreBounds
+                        bx = int(rb.Left) if rb.Width > 0 else int(form.Left)
+                        by = int(rb.Top) if rb.Height > 0 else int(form.Top)
+                        bw = int(rb.Width) if rb.Width > 0 else self._scale_px(form, 1420)
+                        bh = int(rb.Height) if rb.Height > 0 else self._scale_px(form, 880)
+                        self._normal_bounds = (bx, by, bw, bh, True)
+                        form.WindowState = WinForms.FormWindowState.Normal
+                    else:
+                        self._normal_bounds = (
+                            int(form.Left),
+                            int(form.Top),
+                            int(form.Width),
+                            int(form.Height),
+                            False,
+                        )
+                    min_cw = min(int(wa.Width), self._scale_px(form, 340))
+                    min_ch = min(int(wa.Height), self._scale_px(form, 480))
+                    form.MinimumSize = Drawing.Size(min_cw, min_ch)
+                    cw = min(int(wa.Width), max(min_cw, self._scale_px(form, 420)))
+                    ch = max(min_ch, int(wa.Height))
+                    cx = int(wa.Right - cw)
+                    cy = int(wa.Top)
+                    self._is_compact = True
+                    self._set_win11_corners(hwnd, False)
+                    ctypes.windll.user32.SetWindowPos(hwnd, 0, cx, cy, cw, ch, 0x0014)
+                    if not self._is_on_top:
+                        self._is_on_top = True
+                        self._compact_auto_pinned = True
+                        self._apply_topmost(form, True)
+                    self._notify_js_flags(is_max=False)
+                else:
+                    restored_max = self._exit_compact_on_form(form, restore_bounds=True)
+                    self._notify_js_flags(is_max=restored_max)
+
+            self._invoke_ui(_apply_compact)
+            return {
+                "desktop": use_frameless,
+                "on_top": True if (target and not self._is_on_top) else (False if (not target and self._compact_auto_pinned) else self._is_on_top),
+                "compact": target,
+            }
+
+        def toggle_compact_mode(self) -> dict[str, bool]:
+            return self.set_compact_mode(not self._is_compact)
+
+        def start_drag(self, rel_x: float = 0.5) -> None:
+            if not use_frameless:
+                return
+            ratio = max(0.12, min(0.88, float(rel_x if rel_x is not None else 0.5)))
+
+            def _drag(form: Any) -> None:
+                if form is None:
+                    return
+                import ctypes
+                import System.Windows.Forms as WinForms
+
+                hwnd = self._hwnd(form)
+                if form.WindowState == WinForms.FormWindowState.Maximized:
+                    cur = WinForms.Cursor.Position
+                    form.WindowState = WinForms.FormWindowState.Normal
+                    self._set_win11_corners(hwnd, False)
+                    form.Left = int(cur.X - form.Width * ratio)
+                    form.Top = int(cur.Y - 22)
+                    self._sync_working_area(form)
+                user32 = ctypes.windll.user32
+                user32.ReleaseCapture()
+                # WM_NCLBUTTONDOWN = 0x00A1, HTCAPTION = 2
+                user32.SendMessageW(hwnd, 0x00A1, 2, 0)
+
+            self._invoke_ui(_drag)
+
+        def begin_resize(self) -> None:
+            if not use_frameless:
+                return
+
+            def _begin(form: Any) -> None:
+                if form is None:
+                    return
+                import System.Windows.Forms as WinForms
+
+                if form.WindowState == WinForms.FormWindowState.Maximized:
+                    self._resize_origin = None
+                    return
+                cur = WinForms.Cursor.Position
+                if self._is_compact:
+                    min_w = max(300, int(form.MinimumSize.Width or self._scale_px(form, 340)))
+                    min_h = max(400, int(form.MinimumSize.Height or self._scale_px(form, 480)))
+                else:
+                    min_w = max(640, int(form.MinimumSize.Width or 960))
+                    min_h = max(480, int(form.MinimumSize.Height or 620))
+                self._resize_origin = (
+                    int(cur.X),
+                    int(cur.Y),
+                    int(form.Left),
+                    int(form.Top),
+                    int(form.Width),
+                    int(form.Height),
+                    min_w,
+                    min_h,
+                )
+
+            self._invoke_ui(_begin)
+
+        def step_resize(self, direction: str) -> None:
+            if not use_frameless or direction not in ("n", "s", "e", "w", "nw", "ne", "sw", "se"):
+                return
+            self._pending_dir = direction
+            if self._pending_resize:
+                return
+            self._pending_resize = True
+
+            def _step(form: Any) -> None:
+                self._pending_resize = False
+                origin = self._resize_origin
+                if form is None or origin is None:
+                    return
+                import ctypes
+                import System.Windows.Forms as WinForms
+
+                cur = WinForms.Cursor.Position
+                sx, sy, ox, oy, ow, oh, min_w, min_h = origin
+                dx = int(cur.X) - sx
+                dy = int(cur.Y) - sy
+                d = self._pending_dir
+                nx, ny, nw, nh = ox, oy, ow, oh
+                if "e" in d:
+                    nw = max(min_w, ow + dx)
+                if "s" in d:
+                    nh = max(min_h, oh + dy)
+                if "w" in d:
+                    nw = max(min_w, ow - dx)
+                    nx = ox + (ow - nw)
+                if "n" in d:
+                    nh = max(min_h, oh - dy)
+                    ny = oy + (oh - nh)
+                # SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010)
+                ctypes.windll.user32.SetWindowPos(
+                    self._hwnd(form),
+                    0,
+                    nx,
+                    ny,
+                    nw,
+                    nh,
+                    0x0014,
+                )
+
+            self._invoke_ui(_step)
+
+        def end_resize(self) -> None:
+            self._resize_origin = None
+            self._pending_resize = False
+
+        def minimize(self) -> None:
+            def _min(form: Any) -> None:
+                if form is not None:
+                    import System.Windows.Forms as WinForms
+
+                    form.WindowState = WinForms.FormWindowState.Minimized
+                elif self._window is not None:
+                    self._window.minimize()
+
+            self._invoke_ui(_min)
+
+        def toggle_maximize(self) -> None:
+            def _tog(form: Any) -> None:
+                if form is None:
+                    return
+                import System.Windows.Forms as WinForms
+
+                hwnd = self._hwnd(form)
+                self._sync_working_area(form)
+                if form.WindowState == WinForms.FormWindowState.Maximized:
+                    form.WindowState = WinForms.FormWindowState.Normal
+                    self._set_win11_corners(hwnd, False)
+                    threading.Thread(target=self._notify_js_maximized, args=(False,), daemon=True).start()
+                else:
+                    if self._is_compact:
+                        self._exit_compact_on_form(form, restore_bounds=False)
+                    form.WindowState = WinForms.FormWindowState.Maximized
+                    self._set_win11_corners(hwnd, True)
+                    self._notify_js_flags(is_max=True)
+                    threading.Thread(target=self._notify_js_maximized, args=(True,), daemon=True).start()
+
+            self._invoke_ui(_tog)
+
+        def close(self) -> None:
+            def _cls(form: Any) -> None:
+                if form is not None:
+                    form.Close()
+                elif self._window is not None:
+                    self._window.destroy()
+
+            self._invoke_ui(_cls)
+
+    win_api = _DesktopWindowApi()
+    desktop_url = f"{url.rstrip('/')}/?desktop=1" if use_frameless else url
     icon_path = get_icon_ico()
     window = webview.create_window(
-        title=f"听析 HearParse · 会议声音到需求规格",
-        url=url,
+        title="听析 HearParse",
+        url=desktop_url,
+        js_api=win_api,
         width=1420,
         height=880,
         min_size=(960, 620),
         resizable=True,
+        frameless=use_frameless,
+        easy_drag=False,
+        shadow=True,
         background_color="#f5f5f7",
         text_select=True,
         confirm_close=False,
     )
+    win_api._bind(window)
+    if use_frameless:
+        window.events.shown += win_api._apply_chrome
+        window.events.maximized += lambda: win_api._sync_state(True)
+        window.events.restored += lambda: win_api._sync_state(False)
 
     def _show_window() -> None:
         try:
             window.show()
             window.restore()
-            # Brief topmost pulse nudges window above unfocused apps on Windows
+            # Brief topmost pulse nudges window above unfocused apps without clearing pinned state
             if sys.platform == "win32":
                 window.on_top = True
-                window.on_top = False
+                if not win_api._is_on_top:
+                    window.on_top = False
         except Exception:
             logger.exception("Failed to show/restore main window")
 

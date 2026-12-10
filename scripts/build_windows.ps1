@@ -42,13 +42,17 @@ if (-not (Test-Path -LiteralPath $IcoPath)) {
   Write-Host "[1/5] Icons already present: $IcoPath"
 }
 
-# 2. Stage bundled SenseVoice-Small offline model (unless -Lite)
+# 2. Stage bundled Silero VAD (~1.7 MB, always included) & SenseVoice-Small (~226 MB, unless -Lite)
+Write-Host "[2/5] Staging offline Silero VAD (~1.7 MB)..."
+python (Join-Path $RepoRoot "scripts\prepare_bundled_model.py") --model silero_vad
+if ($LASTEXITCODE -ne 0) { throw "prepare_bundled_model.py (silero_vad) failed" }
+
 if (-not $Lite) {
   Write-Host "[2/5] Staging offline SenseVoice-Small (~226 MB)..."
   python (Join-Path $RepoRoot "scripts\prepare_bundled_model.py") --model sensevoice
-  if ($LASTEXITCODE -ne 0) { throw "prepare_bundled_model.py failed" }
+  if ($LASTEXITCODE -ne 0) { throw "prepare_bundled_model.py (sensevoice) failed" }
 } else {
-  Write-Host "[2/5] Skipping model staging (-Lite)"
+  Write-Host "[2/5] Skipping SenseVoice staging (-Lite; Silero VAD still included)"
 }
 
 # 3. Generate Windows EXE version metadata file
