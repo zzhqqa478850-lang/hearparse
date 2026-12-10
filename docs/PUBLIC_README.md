@@ -24,15 +24,15 @@
   <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/zzhqqa478850-lang/hearparse?label=release&color=0066cc&style=flat" /></a>
   <a href="https://github.com/zzhqqa478850-lang/hearparse/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/zzhqqa478850-lang/hearparse/total?label=downloads&color=16181d&style=flat" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-16181d?style=flat" />
-  <img alt="Offline ASR" src="https://img.shields.io/badge/ASR-SenseVoice--Small%20Offline-16a34a?style=flat" />
+  <img alt="Offline ASR" src="https://img.shields.io/badge/ASR-SenseVoice%20%C2%B7%20Silero%20VAD-16a34a?style=flat" />
   <img alt="AI Engines" src="https://img.shields.io/badge/AI-CLI%20%C2%B7%20API%20%C2%B7%20Ollama-16181d?style=flat" />
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0066cc?style=flat" /></a>
   <a href="CONTRIBUTING.md"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a?style=flat" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.0.0-win-x64-Setup.exe"><img alt="下载 Windows 安装版" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-.exe_%C2%B7_212_MB-0066cc?style=for-the-badge&labelColor=0b0c10" /></a>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.0.0-win-x64-portable.zip"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-.zip_%C2%B7_235_MB-1f2430?style=for-the-badge&labelColor=0b0c10" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.1.0-win-x64-Setup.exe"><img alt="下载 Windows 安装版" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-.exe_%C2%B7_213_MB-0066cc?style=for-the-badge&labelColor=0b0c10" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.1.0-win-x64-portable.zip"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-.zip_%C2%B7_236_MB-1f2430?style=for-the-badge&labelColor=0b0c10" /></a>
   <a href="https://zzhqqa478850-lang.github.io/hearparse/"><img alt="访问产品官网" src="https://img.shields.io/badge/%E4%BA%A7%E5%93%81%E5%AE%98%E7%BD%91-hearparse-16a34a?style=for-the-badge&labelColor=0b0c10" /></a>
   <a href="#平台支持与路线图"><img alt="macOS 规划中" src="https://img.shields.io/badge/macOS-%E8%A7%84%E5%88%92%E4%B8%AD-4b5262?style=for-the-badge&labelColor=1b1f27" /></a>
   <a href="#平台支持与路线图"><img alt="Linux 规划中" src="https://img.shields.io/badge/Linux-%E8%A7%84%E5%88%92%E4%B8%AD-4b5262?style=for-the-badge&labelColor=1b1f27" /></a>
@@ -51,7 +51,7 @@
 
 <img src="website/assets/shots/app-overview.webp" alt="听析 HearParse 桌面端主界面（演示数据）" width="960" />
 
-<p><sub>界面使用脱敏演示会议数据。左侧为双通道实时转写流，中间为高优先级待追问清单，右侧为代码冲突预警与已明确需求。</sub></p>
+<p><sub>界面使用脱敏演示会议数据。左侧为双通道实时转写流，中间为高优先级待追问清单，右侧为代码冲突预警、已明确需求与默认折叠的已否决方案分组。</sub></p>
 
 </div>
 
@@ -61,8 +61,8 @@
 
 ## 为什么用听析
 
-- **声音不出电脑** — Windows 安装包直接内置量化版 `SenseVoice-Small`（~226 MB），断网即可实时转写；原始录音不落盘、默认不上传。
-- **边听边查真实代码** — 普通会议纪要只在会后总结“说了什么”；听析在会议**进行中**就能以只读方式核对你的本地项目源码，提前揪出字段缺口、性能隐患和口径冲突，让你当场把关键问题问清。
+- **声音不出电脑** — Windows 安装包内置量化版 `SenseVoice-Small`（~226 MB）与 `Silero VAD` 端点检测模型（~1.7 MB），双通道独立状态精准断句，断网即可实时转写；原始录音不落盘、默认不上传。
+- **边听边查真实代码** — 普通会议纪要只在会后总结“说了什么”；听析在会议**进行中**借助内存 **Repo Map 缓存**与**项目热词表**，以只读方式快速核对你的本地项目源码，提前揪出字段缺口、性能隐患和口径冲突，点击文件名标签即可在应用内只读预览代码片段。
 - **复用你已有的 AI** — 不必为“套壳纪要订阅”重复付费。支持免 API Key 托管本机已登录的编程助手 CLI（Antigravity、Claude Code、Codex、Gemini），也支持直连兼容 OpenAI 的 API 或免费本地 Ollama / LM Studio。
 - **免机器人、不挑会议软件** — 直接内录电脑播放的对方声音与本地麦克风，不往会议室里拉机器人，也不必折腾虚拟声卡。
 
@@ -98,19 +98,19 @@
     </td>
     <td width="50%" valign="top">
       <h3>对照真实代码，即时冲突预警</h3>
-      <p>内置严格只读的工作区查库能力，边听会边比对接口、Schema 与现有逻辑；高风险与警告卡片直接附带关联源码路径，发现多条时自动折叠收纳，保持主视野清爽。</p>
+      <p>切换工作区后后台静默缓存轻量 <strong>Repo Map</strong> 索引，并配合触发前意图降噪守门减少无效刷新；冲突数为 0 时自动折叠为单行绿条，出现风险立即展开标红，点击卡片内任意文件名标签可弹出<strong>只读源码预览抽屉</strong>（支持 <code>:行号</code> 高亮与翻页）。</p>
       <img src="website/assets/shots/app-conflicts.webp" alt="代码冲突预警卡片" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>需求自动归属，一键导出 PRD</h3>
-      <p>会上说定的结论自动划分为「归我」「他人」「待认领」，附带原话依据；支持在侧边抽屉预览 / 复制 Markdown，并一键导出 PRD 到项目 <code>docs/</code> 目录。</p>
+      <h3>需求自动归属、已否决沉淀与 PRD 导出</h3>
+      <p>会上敲定的需求自动划分为「归我」「他人」「待认领」，附带关联代码路径与原话 <code>#ID</code> 跳转；讨论后被推翻的方案单独归入右栏默认折叠的<strong>「已否决方案」</strong>分组，支持侧边抽屉预览 / 复制 Markdown 并一键导出 PRD 到项目 <code>docs/</code> 目录。</p>
       <img src="website/assets/shots/app-reqs.webp" alt="已明确需求与导出 PRD" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <h3>离线模型内置，声源透明可控</h3>
-      <p>默认内置 <code>SenseVoice-Small</code>（测试机加载约 2 秒），断网即用；对识别精度有更高要求时，可在设置中按需下载 <code>FireRedASR-AED-L</code>（支持国内镜像源）。</p>
+      <h3>离线模型内置，支持项目级热词纠偏</h3>
+      <p>默认内置 <code>SenseVoice-Small</code> 与 <code>Silero VAD</code>（缺失时自动回退 RMS 门限），断网即用；可在「设置 → 项目工作区」维护项目级术语/人名热词（仅存本机 <code>config.json</code>，自动扫描目录名与 <code>README</code> 标题作为候选词），也可按需下载 <code>FireRedASR-AED-L</code>。</p>
       <img src="website/assets/shots/app-settings.webp" alt="控制台设置面板" width="100%" />
     </td>
   </tr>
@@ -119,7 +119,7 @@
 <div align="center">
   <br />
   <img src="website/assets/shots/app-island-pill.webp" alt="顶部灵动岛收听胶囊" width="440" />
-  <p><sub>此外还支持：<strong>可选全局热键 <code>Ctrl+Alt+L</code></strong> 一键应急启停 · 会中独立开关<strong>对方声音 / 麦克风 / 自动分析</strong>（静音立即丢弃未转写缓冲） · 历史会议<strong>一键归档、恢复与开新会</strong></sub></p>
+  <p><sub>此外还支持：<strong>窄屏贴边伴随模式（&lt; 480px 单栏 4 Tab，新 P0 / 高危冲突高亮提示）与窗口置顶</strong> · <strong>Win11 无边框集成标题栏</strong> · <strong>可选全局热键 <code>Ctrl+Alt+L</code></strong> 一键应急启停 · 历史会议<strong>一键归档、恢复与开新会</strong> · 轻量异步版本更新提醒</sub></p>
 </div>
 
 ---
@@ -131,10 +131,10 @@
 | 层级 | 运行位置 | 核心职责 |
 | --- | --- | --- |
 | **双路音频采集** | Windows 本机（WASAPI） | 独立采集电脑播放的对方声音（`CH-A`）与本地麦克风（`CH-B`），实时输出电平与声纹 |
-| **离线语音转写** | Windows 本机（`sherpa-onnx`） | 使用随包内置的 `SenseVoice-Small` 分句识别，原始音频仅在内存中处理，默认不落盘 |
-| **工作区同步协议** | `<项目>/.meeting-copilot/` | 保存当前会话转写与 AI 结构化输出，与业务源码目录彻底隔离 |
+| **离线断句与转写** | Windows 本机（`sherpa-onnx`） | 双通道独立 `Silero VAD` 端点检测（最长 12s，缺模型自动回退 RMS 门限）+ 内置 `SenseVoice-Small` 识别，原始音频仅在内存中处理，默认不落盘 |
+| **降噪与工作区索引** | Windows 本机内存 / `.meeting-copilot/` | 触发前过滤纯语气词与试麦短句（仍正常上屏落盘，保留决策/否决短句）；后台静默缓存轻量 Repo Map；项目级热词按路径保存在用户目录 `config.json`，不污染业务仓库 |
 | **双引擎只读分析** | 本机 CLI / BYOK API / 本地 Ollama / 手动 | 仅允许只读浏览、检索、读取项目代码，由听析主程序原子写入分析结果与 PRD 草稿 |
-| **桌面端外壳** | Edge WebView2 + 原生 Win32 托盘 | 独立窗口运行，支持关闭最小化到托盘、单实例唤醒与自动端口顺延（默认 `8765`） |
+| **桌面端外壳** | Edge WebView2 + 原生 Win32 托盘 | Win11 无边框集成标题栏、贴边伴随模式与窗口置顶、关闭最小化到托盘、单实例唤醒与自动端口顺延（默认 `8765`） |
 
 <details>
 <summary>查看 <code>.meeting-copilot/</code> 目录写入的文件</summary>
@@ -142,7 +142,7 @@
 听析默认**绝不修改**你的业务源码，仅在所选工作区的 `.meeting-copilot/` 下维护以下文本文件（建议加入个人全局或项目 `.gitignore`）：
 - `live_transcript.md` — 实时双通道会议转写记录
 - `session.json` — 当前会话元数据与结构化发言条目
-- `analysis.json` — 待追问清单、代码冲突预警与已明确需求
+- `analysis.json` — 待追问清单、代码冲突预警、已明确需求（含 `related_files` / `source_entry_ids`）与已否决方案（`rejected_decisions`）
 - `PRD_draft.md` — 持续更新的 Markdown 格式 PRD 草稿（确认后可一键导出到项目 `docs/`）
 
 </details>
@@ -151,29 +151,29 @@
 
 ## 快速开始与下载
 
-### 1. 下载 Windows 发行包（v1.0.0 · x64）
+### 1. 下载 Windows 发行包（v1.1.0 · x64）
 
 | 版本 | 文件名 | 大小 | 说明 | 下载 |
 | --- | --- | --- | --- | --- |
-| **安装版（推荐）** | `HearParse-1.0.0-win-x64-Setup.exe` | 212.39 MB | 默认免管理员安装，内置离线 `SenseVoice-Small` 模型 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.0.0-win-x64-Setup.exe) |
-| **便携版（免安装）** | `HearParse-1.0.0-win-x64-portable.zip` | 234.97 MB | 解压后直接双击 `HearParse.exe` 运行 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.0.0-win-x64-portable.zip) |
-| **校验清单** | `SHA256SUMS.txt` | 205 B | 官方安装包 SHA-256 摘要 | [查看 / 下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/SHA256SUMS.txt) |
+| **安装版（推荐）** | `HearParse-1.1.0-win-x64-Setup.exe` | 213.15 MB | 默认免管理员安装，内置离线 `SenseVoice-Small` 与 `Silero VAD` 模型（`v1.0.0` 可直接覆盖升级，保留配置） | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.1.0-win-x64-Setup.exe) |
+| **便携版（免安装）** | `HearParse-1.1.0-win-x64-portable.zip` | 236.49 MB | 解压后直接双击 `HearParse.exe` 运行 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.1.0-win-x64-portable.zip) |
+| **校验清单** | `SHA256SUMS.txt` | 203 B | 官方安装包 SHA-256 摘要 | [查看 / 下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/SHA256SUMS.txt) |
 
 ```text
-9d7f041c7dd04141c1970c63396bb5d691c8c7c3d3fdfc50ae77979b83943712  HearParse-1.0.0-win-x64-Setup.exe
-939a897f7010ecf4e5c94a32465a386788d5a321a53cf8059c2070ce2c67f3fe  HearParse-1.0.0-win-x64-portable.zip
+0dce4d52267abc44a6222d0ac6456bc19344347b8c0445882dcd9ae72fe29d80  HearParse-1.1.0-win-x64-Setup.exe
+50f69a238c3f2f63db834c3521f2678264ff5f9660a550a513dd28255df1bcfc  HearParse-1.1.0-win-x64-portable.zip
 ```
 
 在下载目录打开 PowerShell 校验文件完整性：
 
 ```powershell
-Get-FileHash .\HearParse-1.0.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\HearParse-1.1.0-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 <details>
 <summary>Windows 首次打开提示「Windows 已保护你的电脑」怎么办？</summary>
 
-`v1.0.0` 暂未购买商业代码签名证书，因此 Windows SmartScreen 会提示“未知发布者”。确认文件来自本仓库 Releases 或产品官网且 SHA-256 一致后：
+当前版本暂未购买商业代码签名证书，因此 Windows SmartScreen 会提示“未知发布者”。确认文件来自本仓库 Releases 或产品官网且 SHA-256 一致后：
 1. 点击提示窗里的 **更多信息**；
 2. 再点击 **仍要运行** 即可。
 
@@ -212,7 +212,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 
 > 扩展接口预留在 [`backend/extensions/`](backend/extensions/README.md)（`ScenarioPack` / `Exporter` / `AIProvider` 与可选 `ee` 启动钩子）；参与贡献请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-<sub>* 注：`v1.0.0` 二进制安装包打包于仓库切换为 `AGPL-3.0` 开源之前，包内随附的 `LICENSE` 文本将在下个发行版同步更新；当前源码与软件授权以本仓库根目录 [LICENSE](LICENSE) 与 [LICENSING.md](LICENSING.md) 为准。</sub>
+<sub>* 注：`v1.1.0` 安装包与便携包随附的 `LICENSE` 文本已与本仓库根目录 `AGPL-3.0` [LICENSE](LICENSE) 同步一致，第三方组件与模型许可（含 `Silero VAD` MIT）详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。</sub>
 
 ---
 
@@ -233,15 +233,17 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 | 能力 | Windows 10/11 (x64) | macOS | Linux (x64) |
 | --- | :---: | :---: | :---: |
 | 双路系统内录 + 麦克风采集 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
-| 内置离线 `SenseVoice-Small` 转写 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
+| 内置离线 `SenseVoice-Small` 转写 + `Silero VAD` 断句 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
+| 项目热词 / Repo Map 缓存 / 意图降噪守门 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
 | 双引擎直连 AI（CLI / API / Ollama） | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
-| 灵动岛胶囊 / 历史归档 / PRD 导出 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
+| 窄屏贴边伴随 / 窗口置顶 / 只读源码预览 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
+| 灵动岛胶囊 / 已否决方案 / 归档 / PRD 导出 | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
 | 全局热键一键启停（`Ctrl+Alt+L`） | ✅ 已支持 | 🗓️ 规划中 | 🗓️ 规划中 |
 
 > 想第一时间收到 macOS / Linux 新版本通知，可点击仓库右上角 **Watch → Custom → Releases**。
 
 **应用场景规划**：
-- ✅ **研发需求评审**（`v1.0.0` 已可用）
+- ✅ **研发需求评审**（`v1.1.0` 已可用，详见 [真机回归清单](docs/V1_1_REGRESSION_CHECKLIST.md)）
 - 🗓️ **面试辅助**（实时转写问答、结合简历与资料提示追问要点）
 - 🗓️ **法律咨询**（通话旁听、关键条款核对与纪要沉淀）
 
@@ -253,6 +255,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 - **可选匿名活跃统计（可一键关闭）**：未配置统计端点或断网时 **100% 零联网**；若正式版配置统计端点，仅在启动时异步发送每日最多 1 次的极简匿名心跳（仅含本地随机 `UUIDv4`、版本号、操作系统、架构与所选引擎/模型类型），**绝不收集 IP、硬件序列号、录音、转写文本、工作区路径、代码、姓名或 API Key**。可在「设置 → AI 与偏好」查看完整 JSON 示例、随时关闭或重置匿名 ID。
 - **可选云端识别**：设置中提供可选的 Gemini 识别，仅在你主动填写自己的密钥并切换时才会发送音频。
 - **AI 分析数据流向**：需求分析由你自己接入的本机 CLI、自填 API、本地 Ollama 或桌面端助手完成，是否联网取决于你选用的模型或助手。
+- **轻量版本更新提醒**：自 `v1.1.0` 起，启动后异步请求 GitHub Releases 公开接口比对最新正式版本号（4 秒超时、6 小时缓存、失败静默忽略，不上传任何个人或项目信息；支持忽略指定版本，也可通过 `HEARPARSE_DISABLE_UPDATE_CHECK=1` 禁用）。
 - **安全漏洞反馈**：请参阅 [SECURITY.md](SECURITY.md)。
 
 ---

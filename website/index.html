@@ -54,7 +54,7 @@
     <!-- ============ 首屏 ============ -->
     <section class="hero" id="top" aria-labelledby="heroTitle">
       <div class="wrap hero-copy">
-        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.0</span></p>
+        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.1</span></p>
         <h1 id="heroTitle">开会的时候，<br />需求自己落成文档。</h1>
         <p class="hero-lead">
           听析在你的电脑上实时旁听语音会议（飞书、钉钉、腾讯会议、微信等），把双方发言转成文字，直连常用 AI 助手或本地模型对照代码，整理追问、冲突与 PRD。
@@ -66,7 +66,7 @@
           <a class="link-more" href="#how">看看它怎么工作<span aria-hidden="true"> ›</span></a>
         </div>
         <p class="hero-meta" id="heroMeta">
-          <span data-rel="version-full">v1.0.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">212 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
+          <span data-rel="version-full">v1.1.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">213 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
         </p>
       </div>
 
@@ -147,7 +147,7 @@
           <div class="step-copy">
             <p class="step-no">02</p>
             <h3>说完一句，就出一句字</h3>
-            <p>内置 SenseVoice-Small 本地识别。对话按聊天气泡排开：左边灰色是对方，右边蓝色是你，手动补充的内容放在中间。</p>
+            <p>内置 <code>Silero VAD</code> 双通道端点检测与 SenseVoice-Small 本地识别，长停顿不易切碎句子；还支持按项目配置热词表纠偏同音字与英文缩写。对话按聊天气泡排开：左边灰色是对方，右边蓝色是你，手动补充的内容放在中间。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-transcript.webp" width="444" height="639" loading="lazy"
@@ -160,7 +160,7 @@
             <p class="step-no">03</p>
             <h3>对照你的代码，提前发现冲突</h3>
             <p>一键后台托管本机已登录的 AI 编程助手 CLI（免填 API Key），或直连 DeepSeek 等兼容 OpenAI 的接口与本机 Ollama。它会边听会边读项目代码，列出要追问的问题，并标出和现有代码对不上的地方，比如「手机号在接口里是明文输出」。</p>
-            <p class="step-aside">也保留手动复制指令接入桌面端助手的方式。分析过程对业务源码严格只读，听析只向项目里的 <code>.meeting-copilot/</code> 目录原子写入分析结果与 PRD。</p>
+            <p class="step-aside">切换工作区后会在内存静默缓存轻量 Repo Map，并在触发前过滤纯语气词与试麦寒暄以降低延迟；点击任意文件名标签可直接在应用内只读预览源码片段。分析过程对业务源码严格只读，听析只向 <code>.meeting-copilot/</code> 原子写入结果与 PRD。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-conflicts.webp" width="418" height="295" loading="lazy"
@@ -172,7 +172,7 @@
           <div class="step-copy">
             <p class="step-no">04</p>
             <h3>会开完，PRD 也写好了</h3>
-            <p>会上已经说定的需求会自动分成「归我」「他人」「待认领」。点一下就能导出 Markdown 格式的 PRD 存进项目的 <code>docs/</code> 目录，已结束的会议也支持一键归档与恢复回看。</p>
+            <p>会上已经说定的需求会自动分成「归我」「他人」「待认领」，附带关联代码路径与原话 <code>#ID</code> 跳转；被推翻的方案单独沉淀在右栏默认折叠的「已否决方案」分组，点一下即可导出完整 Markdown PRD 到项目 <code>docs/</code> 目录，也支持一键归档与恢复回看。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-reqs.webp" width="418" height="333" loading="lazy"
@@ -191,8 +191,8 @@
       <div class="bento wrap-wide">
         <article class="tile tile-hero">
           <div class="tile-copy">
-            <h3>收听时自动收起，内容永远在前面。</h3>
-            <p>开始收听约 6 秒后，声纹面板会自动收进顶部胶囊，阅读区域多出一大块。想看完整声纹，点一下胶囊就能展开。</p>
+            <h3>收听时自动收起，也支持窄屏贴边伴随。</h3>
+            <p>开始收听约 6 秒后，声纹面板会自动收进顶部胶囊；需要边看共享屏幕或 IDE 时，点顶栏图标即可切入贴右满高的单栏伴随模式并置顶窗口，出现新 P0 追问或高危冲突时对应 Tab 自动高亮提醒。</p>
           </div>
           <img src="assets/shots/app-live-island.webp" width="1440" height="900" loading="lazy"
                alt="收听中的听析：声纹面板已收进顶部黑色胶囊，下方转写、追问、冲突三栏完整显示。" />
@@ -233,7 +233,7 @@
         <article class="tile tile-ai-panel">
           <div class="tile-copy">
             <h3>免切窗口，<br />只读查代码。</h3>
-            <p>在听析内直接扫描并托管本机 CLI，自动续接上下文；内置只读查库工具，业务源码零改动，分析结果与 PRD 原子落盘。</p>
+            <p>在听析内直接扫描并托管本机 CLI，自动续接上下文；借助内存 Repo Map 快速定位文件，点击卡片文件名标签即可就地弹出只读源码抽屉（支持行号高亮与敏感文件屏蔽），业务源码零改动。</p>
           </div>
           <img src="assets/shots/app-ai-connect.webp" width="720" height="732" loading="lazy"
                alt="接入 AI 助手弹窗：支持本机 CLI 免 Key 后台托管、直连 API 与 Ollama 以及手动复制三种模式，并显示只读核对工作区代码说明。" />
@@ -242,10 +242,10 @@
         <article class="tile tile-offline">
           <div class="tile-copy">
             <h3>模型已内置，<br />断网也能用。</h3>
-            <p>默认使用随包内置的 SenseVoice-Small。需要更高识别精度时，可以在设置里另外下载 FireRed 模型。</p>
+            <p>默认内置 SenseVoice-Small 与 Silero VAD（缺失时自动回退能量门限），断网即用。支持按工作区保存热词术语表（仅存本机配置），需要更高精度时还可按需下载 FireRed 模型。</p>
           </div>
           <img src="assets/shots/app-settings.webp" width="640" height="686" loading="lazy"
-               alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线，底部写着听析 HearParse v1.0.0 桌面端。" />
+               alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线。" />
         </article>
 
         <article class="tile tile-fact">
@@ -260,7 +260,7 @@
       <div class="wrap">
         <h2 id="dlTitle" class="sec-title">下载听析</h2>
         <p class="dl-sub">
-          <span data-rel="version-full">v1.0.0</span> · <span data-rel="date">2026-12-09</span> 发布
+          <span data-rel="version-full">v1.1.0</span> · <span data-rel="date">2026-12-10</span> 发布
           <a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明 ›</a>
         </p>
         <p class="os-hint" id="osHint" hidden></p>
@@ -277,23 +277,23 @@
           <p class="dl-req" data-dl-req>Windows 10 1809+ / Windows 11 · x64</p>
 
           <div class="dl-actions">
-            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.0.0-win-x64-Setup.exe" download="HearParse-1.0.0-win-x64-Setup.exe">
-              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 212 MB</span>
+            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.1.0-win-x64-Setup.exe" download="HearParse-1.1.0-win-x64-Setup.exe">
+              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 213 MB</span>
             </a>
-            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.0.0-win-x64-portable.zip" download="HearParse-1.0.0-win-x64-portable.zip">
-              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 235 MB</span>
+            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.1.0-win-x64-portable.zip" download="HearParse-1.1.0-win-x64-portable.zip">
+              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 236 MB</span>
             </a>
           </div>
 
           <div class="hash-list" aria-label="SHA-256 校验值">
             <div class="hash" data-hash="setup">
               <span class="hash-name">安装版 SHA-256</span>
-              <code class="hash-val" data-hash-val>9d7f041c7dd04141c1970c63396bb5d691c8c7c3d3fdfc50ae77979b83943712</code>
+              <code class="hash-val" data-hash-val>0dce4d52267abc44a6222d0ac6456bc19344347b8c0445882dcd9ae72fe29d80</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
             <div class="hash" data-hash="portable">
               <span class="hash-name">便携版 SHA-256</span>
-              <code class="hash-val" data-hash-val>939a897f7010ecf4e5c94a32465a386788d5a321a53cf8059c2070ce2c67f3fe</code>
+              <code class="hash-val" data-hash-val>50f69a238c3f2f63db834c3521f2678264ff5f9660a550a513dd28255df1bcfc</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
           </div>
@@ -326,14 +326,14 @@
         <details class="smartscreen" id="smartscreenTip">
           <summary>第一次打开时提示「Windows 已保护你的电脑」怎么办？</summary>
           <div class="ss-body">
-            <p>1.0 版本暂时还没有购买代码签名证书，所以 Windows 会把它当成「未知发布者」。确认文件来自本站或 GitHub 后：</p>
+            <p>当前版本暂时还没有购买代码签名证书，所以 Windows 会把它当成「未知发布者」。确认文件来自本站或 GitHub 后：</p>
             <ol>
               <li>在提示窗口里点 <b>更多信息</b>；</li>
               <li>再点 <b>仍要运行</b>。</li>
             </ol>
             <p>想确认文件没有被改动过，可以在下载目录打开 PowerShell，运行下面这行命令，把结果和上面的 SHA-256 对比：</p>
             <div class="cmd">
-              <code id="hashCmd">Get-FileHash .\HearParse-1.0.0-win-x64-Setup.exe -Algorithm SHA256</code>
+              <code id="hashCmd">Get-FileHash .\HearParse-1.1.0-win-x64-Setup.exe -Algorithm SHA256</code>
               <button class="copy" type="button" data-copy-target="hashCmd">复制</button>
             </div>
           </div>
@@ -371,7 +371,7 @@
           </details>
           <details>
             <summary>会有任何联网统计吗？</summary>
-            <p>未配置统计端点或断网时完全零联网。正式版若启用统计端点，仅在启动时每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key；你可在「设置 → AI 与偏好」查看完整 JSON 示例、一键关闭或重置匿名 ID。</p>
+            <p>启动时会异步查询一次 GitHub Releases 公开接口以提示是否有新正式版本（断网或超时静默跳过，不发送任何个人或项目信息）。匿名统计在未配置端点或断网时完全零联网；若启用端点，仅每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key；你可在「设置 → AI 与偏好」查看完整 JSON 示例、一键关闭或重置匿名 ID。</p>
           </details>
           <details>
             <summary>支持哪些会议或语音软件？</summary>
