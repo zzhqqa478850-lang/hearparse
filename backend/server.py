@@ -1,0 +1,1078 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import queue
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from pydantic import BaseModel
+
+from backend.ai_runner import ManagedAIRunner
+from backend.antigravity_bridge import AntigravityBridge
+from backend.asr_engine import ASREngine, list_bundled_models
+from backend.audio_capture import AudioCaptureManager, SpeechSegment
+from backend.extensions import load_optional_extensions
+from backend.telemetry import TelemetryClient
+from backend.paths import (
+    APP_DISPLAY_NAME,
+    APP_NAME,
+    get_bundle_dir,
+    get_frontend_html,
+    get_icon_ico,
+    get_platform_key,
+    get_version,
+    is_frozen,
+)
+from backend.workspace_sync import WorkspaceSyncManager
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("hearparse")
+
+APP_ROOT = get_bundle_dir()
+FRONTEND_HTML = get_frontend_html()
+APP_ICON_ICO = get_icon_ico()
+
+_custom_folder_picker: Optional[Callable[[str], str]] = None
+_desktop_activate_token: str = ""
+_desktop_activate_cb: Optional[Callable[[], None]] = None
+_desktop_hotkey_updater: Optional[Callable[[str], Tuple[bool, str]]] = None
+_hotkey_state: Dict[str, Any] = {
+    "supported": False,
+    "registered": False,
+    "hotkey": "",
+    "message": "仅在 Windows 桌面端托盘模式下启用全局热键",
+}
+_last_watcher_analysis_mtime: float = 0.0
+_last_watcher_prd_mtime: float = 0.0
+
+
+def set_folder_picker(picker: Optional[Callable[[str], str]]) -> None:
+    """Allows the desktop shell (e.g. pywebview) to inject a native folder dialog."""
+    global _custom_folder_picker
+    _custom_folder_picker = picker
+
+
+def set_desktop_activator(token: str, callback: Optional[Callable[[], None]]) -> None:
+    """Registers a token-gated callback used by single-instance relaunches."""
+    global _desktop_activate_token, _desktop_activate_cb
+    _desktop_activate_token = token
+    _desktop_activate_cb = callback
+
+
+def set_hotkey_updater(updater: Optional[Callable[[str], Tuple[bool, str]]]) -> None:
+    """Registers the desktop tray global hotkey updater callback."""
+    global _desktop_hotkey_updater
+    _desktop_hotkey_updater = updater
+
+
+def set_hotkey_status(supported: bool, registered: bool, hotkey: str, message: str) -> None:
+    _hotkey_state.update({
+        "supported": bool(supported),
+        "registered": bool(registered),
+        "hotkey": str(hotkey or ""),
+        "message": str(message or ""),
+    })
+
+
+def get_hotkey_status() -> Dict[str, Any]:
+    return dict(_hotkey_state)
+
+
+def _apply_hotkey_setting(hotkey: str) -> Dict[str, Any]:
+    hk = (hotkey or "").strip()
+    if _desktop_hotkey_updater is None:
+        set_hotkey_status(False, False, hk, "当前以浏览器/服务模式运行；启动桌面端后全局热键生效")
+        return get_hotkey_status()
+    try:
+        ok, msg = _desktop_hotkey_updater(hk)
+        set_hotkey_status(True, bool(ok and hk), hk, msg)
+    except Exception as exc:
+        set_hotkey_status(True, False, hk, f"注册热键失败：{exc}")
+    return get_hotkey_status()
+
+
+def _on_ai_runner_event(event: Dict[str, Any]) -> None:
+    global _last_watcher_analysis_mtime, _last_watcher_prd_mtime
+    cdir = workspace_mgr.copilot_dir
+    if cdir and cdir.exists():
+        etype = event.get("type")
+        if etype == "analysis_updated":
+            af = cdir / "analysis.json"
+            if af.exists():
+                _last_watcher_analysis_mtime = af.stat().st_mtime
+        elif etype == "prd_updated":
+            pf = cdir / "PRD_draft.md"
+            if pf.exists():
+                _last_watcher_prd_mtime = pf.stat().st_mtime
+    broadcast_threadsafe(event)
+
+
+workspace_mgr = WorkspaceSyncManager()
+asr_engine = ASREngine(on_status_change=lambda st: broadcast_threadsafe({"type": "asr_status", "asr": st}))
+bridge = AntigravityBridge()
+ai_runner = ManagedAIRunner(workspace_mgr, on_event=_on_ai_runner_event)
+telemetry_mgr = TelemetryClient(workspace_mgr)
+
+
+def _current_ai_engine_tag() -> str:
+    st = workspace_mgr.get_agent_status()
+    if not st.get("connected"):
+        return "none"
+    if st.get("managed"):
+        eng = str(st.get("engine") or "").strip().lower()
+        return eng if eng in ("cli", "api") else "cli"
+    return "external"
+
+# Sync settings into ASR engine on startup
+asr_engine.configure(
+    engine=workspace_mgr.config.get("asr_engine", "sherpa-onnx"),
+    local_model=workspace_mgr.config.get("local_model", "sensevoice"),
+    use_hf_mirror=bool(workspace_mgr.config.get("use_hf_mirror", True)),
+)
+
+# Async event broadcasting
+ws_clients: Set[WebSocket] = set()
+main_loop: Optional[asyncio.AbstractEventLoop] = None
+segment_queue: "queue.Queue[SpeechSegment]" = queue.Queue(maxsize=64)
+audio_levels: Dict[str, int] = {"loopback": 0, "mic": 0}
+
+
+async def broadcast(event: Dict[str, Any]) -> None:
+    if not ws_clients:
+        return
+    dead: List[WebSocket] = []
+    for ws in list(ws_clients):
+        try:
+            await ws.send_json(event)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        ws_clients.discard(ws)
+
+
+def broadcast_threadsafe(event: Dict[str, Any]) -> None:
+    if main_loop and main_loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast(event), main_loop)
+
+
+def _on_audio_segment(seg: SpeechSegment) -> None:
+    # Don't buffer audio segments while model is still downloading/unloaded
+    if asr_engine.status != "ready":
+        return
+    try:
+        segment_queue.put_nowait(seg)
+    except queue.Full:
+        logger.warning("ASR queue full, dropping oldest speech segment")
+
+
+def _drain_segment_queue(speaker_filter: Optional[str] = None) -> None:
+    if speaker_filter is None:
+        while True:
+            try:
+                segment_queue.get_nowait()
+            except queue.Empty:
+                break
+        return
+    kept: List[SpeechSegment] = []
+    while True:
+        try:
+            item = segment_queue.get_nowait()
+            if item.speaker != speaker_filter:
+                kept.append(item)
+        except queue.Empty:
+            break
+    for item in kept:
+        try:
+            segment_queue.put_nowait(item)
+        except queue.Full:
+            break
+
+
+def _on_audio_level(channel: str, level: int) -> None:
+    audio_levels[channel] = level
+    broadcast_threadsafe({"type": "audio_level", "channel": channel, "level": level})
+
+
+audio_mgr = AudioCaptureManager(on_segment=_on_audio_segment, on_level=_on_audio_level)
+
+_worker_stop = threading.Event()
+
+
+def _asr_worker_loop() -> None:
+    while not _worker_stop.is_set():
+        try:
+            seg = segment_queue.get(timeout=0.3)
+        except queue.Empty:
+            continue
+
+        try:
+            # Skip segments belonging to a channel the user just muted
+            if seg.speaker == "我" and not audio_mgr.mic_enabled:
+                continue
+            if seg.speaker in ("对方发言", "飞书语音") and not audio_mgr.loopback_enabled:
+                continue
+
+            prev_status = asr_engine.status
+            text = asr_engine.transcribe(seg.audio)
+            if asr_engine.status != prev_status:
+                broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
+
+            # Re-check after inference in case user muted mid-transcription
+            if seg.speaker == "我" and not audio_mgr.mic_enabled:
+                continue
+            if seg.speaker in ("对方发言", "飞书语音") and not audio_mgr.loopback_enabled:
+                continue
+
+            if text:
+                entry = workspace_mgr.append_transcript(
+                    seg.speaker,
+                    text,
+                    source="asr",
+                    is_me=(seg.speaker == "我"),
+                )
+                if entry:
+                    broadcast_threadsafe({"type": "transcript_entry", "entry": entry})
+                    if workspace_mgr.should_auto_trigger():
+                        trig = workspace_mgr.trigger_analysis(reason="auto_speech_batch")
+                        if main_loop and main_loop.is_running():
+                            main_loop.call_soon_threadsafe(ai_runner.notify_trigger, "auto_speech_batch")
+                        broadcast_threadsafe({"type": "trigger_sent", "trigger": trig})
+        except Exception as exc:
+            logger.exception("ASR worker error: %s", exc)
+            asr_engine.status = "error"
+            asr_engine.status_message = f"语音转写失败: {exc}"
+            broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
+
+
+async def _workspace_watcher_loop() -> None:
+    """Watches the selected workspace's analysis.json, PRD_draft.md, and heartbeat for AI updates."""
+    global _last_watcher_analysis_mtime, _last_watcher_prd_mtime
+    last_agent_status: Dict[str, Any] = {}
+
+    while True:
+        try:
+            cdir = workspace_mgr.copilot_dir
+            if cdir and cdir.exists():
+                analysis_file = cdir / "analysis.json"
+                prd_file = cdir / "PRD_draft.md"
+
+                if analysis_file.exists():
+                    mt = analysis_file.stat().st_mtime
+                    if mt != _last_watcher_analysis_mtime:
+                        _last_watcher_analysis_mtime = mt
+                        await broadcast({"type": "analysis_updated", "analysis": workspace_mgr.get_analysis()})
+
+                if prd_file.exists():
+                    mt = prd_file.stat().st_mtime
+                    if mt != _last_watcher_prd_mtime:
+                        _last_watcher_prd_mtime = mt
+                        await broadcast({"type": "prd_updated", "prd_markdown": workspace_mgr.get_prd_markdown()})
+
+                agent_status = workspace_mgr.get_agent_status()
+                if (
+                    agent_status.get("status") != last_agent_status.get("status")
+                    or agent_status.get("connected") != last_agent_status.get("connected")
+                    or agent_status.get("agent_name") != last_agent_status.get("agent_name")
+                ):
+                    last_agent_status = agent_status
+                    await broadcast({
+                        "type": "agent_status",
+                        "agent_status": agent_status,
+                        "ai_runner": ai_runner.get_status(),
+                    })
+
+                # Also check time-based auto trigger even when speech paused
+                if workspace_mgr.should_auto_trigger():
+                    trig = workspace_mgr.trigger_analysis(reason="auto_timer")
+                    ai_runner.notify_trigger("auto_timer")
+                    await broadcast({"type": "trigger_sent", "trigger": trig})
+        except Exception as exc:
+            logger.debug("Workspace watcher error: %s", exc)
+
+        await asyncio.sleep(1.0)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global main_loop
+    main_loop = asyncio.get_running_loop()
+    _worker_stop.clear()
+    load_optional_extensions(app=app, app_version=get_version())
+    asr_thread = threading.Thread(target=_asr_worker_loop, daemon=True, name="asr-worker")
+    asr_thread.start()
+    watcher_task = asyncio.create_task(_workspace_watcher_loop())
+    telemetry_mgr.schedule_startup_ping(ai_engine=_current_ai_engine_tag())
+    try:
+        yield
+    finally:
+        _worker_stop.set()
+        audio_mgr.stop()
+        try:
+            await telemetry_mgr.shutdown()
+        except Exception:
+            pass
+        try:
+            await ai_runner.disconnect(silent=True)
+        except Exception:
+            pass
+        watcher_task.cancel()
+
+
+app = FastAPI(title="听析 HearParse - 实时会议需求助手", lifespan=lifespan)
+
+
+class WorkspaceSelectReq(BaseModel):
+    path: str
+
+
+class AudioStartReq(BaseModel):
+    loopback_enabled: bool = True
+    mic_enabled: bool = True
+    loopback_device_index: Optional[int] = None
+    mic_device_index: Optional[int] = None
+    auto_connect_ai: Optional[bool] = None
+
+
+class AudioChannelsReq(BaseModel):
+    loopback_enabled: Optional[bool] = None
+    mic_enabled: Optional[bool] = None
+
+
+class ManualTranscriptReq(BaseModel):
+    speaker: str = "手动补充"
+    text: str
+
+
+class SettingsReq(BaseModel):
+    asr_engine: Optional[str] = None
+    local_model: Optional[str] = None
+    use_hf_mirror: Optional[bool] = None
+    auto_trigger_enabled: Optional[bool] = None
+    my_name: Optional[str] = None
+    my_aliases: Optional[str] = None
+    my_role: Optional[str] = None
+    ai_mode: Optional[str] = None
+    ai_auto_connect: Optional[bool] = None
+    ai_cli_provider: Optional[str] = None
+    ai_cli_model: Optional[str] = None
+    ai_cli_custom_cmd: Optional[str] = None
+    ai_api_preset: Optional[str] = None
+    ai_api_base_url: Optional[str] = None
+    ai_api_key: Optional[str] = None
+    clear_api_key: Optional[bool] = None
+    ai_api_model: Optional[str] = None
+    ai_api_enable_tools: Optional[bool] = None
+    quick_hotkey: Optional[str] = None
+    prompt_on_stop: Optional[bool] = None
+    telemetry_enabled: Optional[bool] = None
+
+
+class SessionClearReq(BaseModel):
+    action: str = "archive"  # "archive" | "delete"
+    title: str = ""
+    export_prd: bool = False
+    disconnect_ai: bool = False
+
+
+class ArchiveRestoreReq(BaseModel):
+    archive_current: bool = True
+
+
+class AIConfigReq(BaseModel):
+    ai_mode: Optional[str] = None
+    ai_auto_connect: Optional[bool] = None
+    ai_cli_provider: Optional[str] = None
+    ai_cli_model: Optional[str] = None
+    ai_cli_custom_cmd: Optional[str] = None
+    ai_api_preset: Optional[str] = None
+    ai_api_base_url: Optional[str] = None
+    ai_api_key: Optional[str] = None
+    clear_api_key: Optional[bool] = None
+    ai_api_model: Optional[str] = None
+    ai_api_enable_tools: Optional[bool] = None
+    quick_hotkey: Optional[str] = None
+    connect_now: bool = False
+    connect_mode: Optional[str] = None
+
+
+class AIConnectReq(BaseModel):
+    mode: Optional[str] = None  # "auto" | "cli" | "api"
+    cli_provider: Optional[str] = None
+    run_initial: bool = True
+
+
+class APITestReq(BaseModel):
+    ai_api_preset: Optional[str] = None
+    ai_api_base_url: Optional[str] = None
+    ai_api_key: Optional[str] = None
+    clear_api_key: bool = False
+    ai_api_model: Optional[str] = None
+
+
+class QuickToggleReq(BaseModel):
+    source: str = "ui"
+    disconnect_ai_on_stop: bool = False
+
+
+@app.get("/")
+async def serve_index():
+    if not FRONTEND_HTML.exists():
+        return PlainTextResponse("frontend/index.html not found", status_code=404)
+    return FileResponse(
+        FRONTEND_HTML,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+@app.get("/favicon.ico")
+async def serve_favicon():
+    if APP_ICON_ICO.is_file():
+        return FileResponse(APP_ICON_ICO, media_type="image/x-icon")
+    return Response(status_code=204)
+
+
+@app.get("/api/version")
+async def get_app_version():
+    return {
+        "name": APP_NAME,
+        "display_name": APP_DISPLAY_NAME,
+        "version": get_version(),
+        "platform": get_platform_key(),
+        "frozen": is_frozen(),
+        "audio_driver": audio_mgr.platform_name,
+        "bundled_models": list_bundled_models(),
+    }
+
+
+@app.post("/api/desktop/activate")
+async def activate_desktop_window(x_hearparse_token: str = Header(default="")):
+    import hmac
+
+    if (
+        _desktop_activate_cb is None
+        or not _desktop_activate_token
+        or not hmac.compare_digest(x_hearparse_token, _desktop_activate_token)
+    ):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        _desktop_activate_cb()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"ok": True}
+
+
+@app.get("/api/devices")
+async def list_devices():
+    return audio_mgr.list_devices()
+
+
+@app.get("/api/live")
+async def get_live(after_id: int = 0, analysis_mtime: float = 0.0, prd_mtime: float = 0.0):
+    """Lightweight real-time delta endpoint used by the Antigravity MCP App panel."""
+    cdir = workspace_mgr.copilot_dir
+    cur_a_mt = 0.0
+    cur_p_mt = 0.0
+    analysis = None
+    prd_markdown = None
+
+    if cdir and cdir.exists():
+        af = cdir / "analysis.json"
+        pf = cdir / "PRD_draft.md"
+        if af.exists():
+            cur_a_mt = af.stat().st_mtime
+            if abs(cur_a_mt - analysis_mtime) > 1e-4:
+                analysis = workspace_mgr.get_analysis()
+        if pf.exists():
+            cur_p_mt = pf.stat().st_mtime
+            if abs(cur_p_mt - prd_mtime) > 1e-4:
+                prd_markdown = workspace_mgr.get_prd_markdown()
+
+    all_tx = workspace_mgr.get_transcript(limit=300)
+    reset_tx = bool(after_id > 0 and (not all_tx or all_tx[-1]["id"] < after_id))
+    new_entries = all_tx if reset_tx else [e for e in all_tx if int(e.get("id", 0)) > after_id]
+
+    return {
+        "current_workspace": str(workspace_mgr.current_workspace) if workspace_mgr.current_workspace else "",
+        "workspace_name": workspace_mgr.current_workspace.name if workspace_mgr.current_workspace else "",
+        "audio_levels": dict(audio_levels),
+        "audio": audio_mgr.get_status(),
+        "asr": asr_engine.get_status(),
+        "agent_status": workspace_mgr.get_agent_status(),
+        "my_profile": workspace_mgr.get_my_profile(),
+        "reset_transcript": reset_tx,
+        "new_entries": new_entries,
+        "latest_entry_id": all_tx[-1]["id"] if all_tx else 0,
+        "analysis_mtime": cur_a_mt,
+        "prd_mtime": cur_p_mt,
+        "analysis": analysis,
+        "prd_markdown": prd_markdown,
+    }
+
+
+@app.get("/api/state")
+async def get_state():
+    state = workspace_mgr.get_state_snapshot()
+    state["audio"] = audio_mgr.get_status()
+    state["devices"] = audio_mgr.list_devices()
+    state["asr"] = asr_engine.get_status()
+    state["bridge"] = bridge.get_capabilities()
+    state["ai_runner"] = ai_runner.get_status()
+    state["hotkey"] = get_hotkey_status()
+    state["telemetry"] = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+    state["app"] = {
+        "name": APP_NAME,
+        "display_name": APP_DISPLAY_NAME,
+        "version": get_version(),
+        "platform": get_platform_key(),
+        "frozen": is_frozen(),
+    }
+    if state["current_workspace"]:
+        state["short_command"] = bridge.build_short_command(state["current_workspace"])
+        state["full_prompt"] = bridge.build_prompt(state["current_workspace"], state.get("my_profile"))
+    else:
+        state["short_command"] = ""
+        state["full_prompt"] = ""
+    return state
+
+
+@app.post("/api/workspace/select")
+async def select_workspace(req: WorkspaceSelectReq):
+    try:
+        snapshot = workspace_mgr.select_workspace(req.path)
+        if workspace_mgr.current_workspace:
+            await ai_runner.on_workspace_changed(workspace_mgr.current_workspace)
+        snapshot["agent_status"] = workspace_mgr.get_agent_status()
+        snapshot["ai_runner"] = ai_runner.get_status()
+        snapshot["short_command"] = bridge.build_short_command(snapshot["current_workspace"])
+        snapshot["full_prompt"] = bridge.build_prompt(snapshot["current_workspace"], snapshot.get("my_profile"))
+        await broadcast({"type": "workspace_changed", "state": snapshot})
+        return snapshot
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/workspace/browse")
+async def browse_workspace():
+    """Opens a native OS folder picker dialog so the user can pick a workspace."""
+    initial = workspace_mgr.config.get("current_workspace") or str(Path.home())
+
+    def _pick_folder() -> str:
+        if _custom_folder_picker is not None:
+            return _custom_folder_picker(initial) or ""
+
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        folder = filedialog.askdirectory(title="选择要让 AI 助手接入的项目工作区", initialdir=initial)
+        root.destroy()
+        return folder or ""
+
+    try:
+        selected = await asyncio.to_thread(_pick_folder)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"打开文件夹选择器失败: {exc}")
+
+    if not selected:
+        return {"cancelled": True}
+
+    snapshot = workspace_mgr.select_workspace(selected)
+    if workspace_mgr.current_workspace:
+        await ai_runner.on_workspace_changed(workspace_mgr.current_workspace)
+    snapshot["agent_status"] = workspace_mgr.get_agent_status()
+    snapshot["ai_runner"] = ai_runner.get_status()
+    snapshot["short_command"] = bridge.build_short_command(snapshot["current_workspace"])
+    snapshot["full_prompt"] = bridge.build_prompt(snapshot["current_workspace"], snapshot.get("my_profile"))
+    await broadcast({"type": "workspace_changed", "state": snapshot})
+    return {"cancelled": False, "state": snapshot}
+
+
+@app.post("/api/settings")
+async def update_settings(req: SettingsReq):
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    hotkey_changed = "quick_hotkey" in updates and str(updates["quick_hotkey"]).strip() != str(
+        workspace_mgr.config.get("quick_hotkey", "")
+    ).strip()
+    cfg = workspace_mgr.update_settings(updates)
+    asr_engine.configure(
+        engine=cfg.get("asr_engine", "sherpa-onnx"),
+        local_model=cfg.get("local_model", "sensevoice"),
+        use_hf_mirror=bool(cfg.get("use_hf_mirror", True)),
+    )
+    hk_status = _apply_hotkey_setting(str(cfg.get("quick_hotkey", "") or "")) if hotkey_changed else get_hotkey_status()
+    status = asr_engine.get_status()
+    my_profile = workspace_mgr.get_my_profile()
+    pub_settings = workspace_mgr.get_public_settings()
+    runner_status = ai_runner.get_status()
+    tel_status = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+    await broadcast({"type": "asr_status", "asr": status})
+    await broadcast({
+        "type": "profile_updated",
+        "my_profile": my_profile,
+        "settings": pub_settings,
+        "ai_runner": runner_status,
+        "hotkey": hk_status,
+        "telemetry": tel_status,
+    })
+    return {
+        "settings": pub_settings,
+        "asr": status,
+        "my_profile": my_profile,
+        "ai_runner": runner_status,
+        "hotkey": hk_status,
+        "telemetry": tel_status,
+    }
+
+
+@app.get("/api/telemetry/status")
+async def get_telemetry_status():
+    return telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+
+
+@app.post("/api/telemetry/reset-id")
+async def reset_telemetry_id():
+    telemetry_mgr.reset_install_id()
+    st = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+    return {"ok": True, "telemetry": st}
+
+
+def _preload_asr_background() -> None:
+    def _load() -> None:
+        try:
+            asr_engine.status = "loading"
+            asr_engine.status_message = f"正在加载本地模型 ({asr_engine.local_model})..."
+            broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
+            asr_engine.ensure_loaded()
+        except Exception as exc:
+            logger.exception("ASR preload failed: %s", exc)
+            asr_engine.status = "error"
+            asr_engine.status_message = f"模型加载失败: {exc}"
+        finally:
+            broadcast_threadsafe({"type": "asr_status", "asr": asr_engine.get_status()})
+
+    threading.Thread(target=_load, daemon=True, name="asr-preload").start()
+
+
+@app.post("/api/asr/preload")
+async def preload_asr():
+    """Preloads Whisper model in background thread so first utterance has zero delay."""
+    _preload_asr_background()
+    return {"ok": True, "asr": asr_engine.get_status()}
+
+
+@app.post("/api/audio/start")
+async def start_audio(req: AudioStartReq):
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个项目工作区，再开始语音收听")
+
+    # Preload ASR model asynchronously on first start
+    if asr_engine.status == "idle":
+        _preload_asr_background()
+
+    try:
+        st = audio_mgr.start(
+            loopback_enabled=req.loopback_enabled,
+            mic_enabled=req.mic_enabled,
+            loopback_device_index=req.loopback_device_index,
+            mic_device_index=req.mic_device_index,
+        )
+        await broadcast({"type": "audio_status", "audio": st})
+        ai_connect_res: Dict[str, Any] = {"ok": False, "skipped": True}
+        should_auto = (
+            bool(req.auto_connect_ai)
+            if req.auto_connect_ai is not None
+            else bool(workspace_mgr.config.get("ai_auto_connect", True))
+        )
+        if should_auto:
+            ai_connect_res = await ai_runner.auto_connect_if_enabled(force=(req.auto_connect_ai is True))
+        telemetry_mgr.schedule_meeting_ping(ai_engine=_current_ai_engine_tag())
+        return {
+            "audio": st,
+            "asr": asr_engine.get_status(),
+            "ai_connect": ai_connect_res,
+            "agent_status": workspace_mgr.get_agent_status(),
+            "ai_runner": ai_runner.get_status(),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/audio/channels")
+async def update_audio_channels(req: AudioChannelsReq):
+    """Live-mutes or live-enables system loopback / microphone without restarting capture."""
+    st = audio_mgr.set_channels(
+        loopback_enabled=req.loopback_enabled,
+        mic_enabled=req.mic_enabled,
+    )
+    if req.mic_enabled is False:
+        _drain_segment_queue(speaker_filter="我")
+        audio_levels["mic"] = 0
+        await broadcast({"type": "audio_level", "channel": "mic", "level": 0})
+    if req.loopback_enabled is False:
+        _drain_segment_queue(speaker_filter="对方发言")
+        audio_levels["loopback"] = 0
+        await broadcast({"type": "audio_level", "channel": "loopback", "level": 0})
+    await broadcast({"type": "audio_status", "audio": st})
+    return {"audio": st}
+
+
+@app.post("/api/audio/stop")
+async def stop_audio():
+    st = audio_mgr.stop()
+    _drain_segment_queue()
+    await broadcast({"type": "audio_status", "audio": st})
+    return {"audio": st}
+
+
+async def _do_quick_toggle_meeting(source: str = "hotkey", disconnect_ai_on_stop: bool = False) -> Dict[str, Any]:
+    """Starts listening + auto-connects AI in one shot, or stops if already recording."""
+    if audio_mgr.is_running:
+        st = audio_mgr.stop()
+        _drain_segment_queue()
+        if disconnect_ai_on_stop:
+            await ai_runner.disconnect()
+        await broadcast({"type": "audio_status", "audio": st})
+        msg = "已停止会议收听"
+        await broadcast({"type": "quick_meeting_event", "action": "stopped", "source": source, "message": msg})
+        return {"ok": True, "action": "stopped", "audio": st, "message": msg}
+
+    if not workspace_mgr.current_workspace:
+        msg = "请先在听析中选择一个项目工作区，再一键应急开会"
+        await broadcast({"type": "quick_meeting_event", "action": "need_workspace", "source": source, "message": msg})
+        return {"ok": False, "action": "need_workspace", "message": msg}
+
+    if asr_engine.status == "idle":
+        _preload_asr_background()
+
+    try:
+        st = audio_mgr.start(loopback_enabled=True, mic_enabled=True)
+    except Exception as exc:
+        msg = f"启动语音收听失败：{exc}"
+        await broadcast({"type": "quick_meeting_event", "action": "error", "source": source, "message": msg})
+        return {"ok": False, "action": "error", "message": msg}
+
+    await broadcast({"type": "audio_status", "audio": st})
+    ai_res = await ai_runner.auto_connect_if_enabled()
+    telemetry_mgr.schedule_meeting_ping(ai_engine=_current_ai_engine_tag())
+    if ai_res.get("ok"):
+        name = ai_res.get("display_name") or "AI 助手"
+        msg = f"已秒开收听 · {name} 在线"
+    elif ai_res.get("skipped"):
+        msg = "已开始收听（未开启自动接入 AI，仅实时转写）"
+    else:
+        msg = f"已开始收听（AI 未自动连上：{ai_res.get('message', '请手动接入')}）"
+
+    await broadcast({
+        "type": "quick_meeting_event",
+        "action": "started",
+        "source": source,
+        "message": msg,
+        "ai_connect": ai_res,
+    })
+    return {
+        "ok": True,
+        "action": "started",
+        "audio": st,
+        "ai_connect": ai_res,
+        "agent_status": workspace_mgr.get_agent_status(),
+        "ai_runner": ai_runner.get_status(),
+        "message": msg,
+    }
+
+
+def quick_toggle_meeting_from_thread(source: str = "hotkey") -> Dict[str, Any]:
+    """Thread-safe bridge invoked by Windows tray menu & global hotkey callbacks."""
+    if not main_loop or not main_loop.is_running():
+        return {"ok": False, "message": "本地服务尚未就绪"}
+    fut = asyncio.run_coroutine_threadsafe(_do_quick_toggle_meeting(source=source), main_loop)
+    try:
+        return fut.result(timeout=8.0)
+    except Exception as exc:
+        return {"ok": False, "message": f"操作失败：{exc}"}
+
+
+@app.post("/api/meeting/quick-toggle")
+async def quick_toggle_meeting(req: Optional[QuickToggleReq] = None):
+    body = req or QuickToggleReq()
+    return await _do_quick_toggle_meeting(
+        source=body.source,
+        disconnect_ai_on_stop=body.disconnect_ai_on_stop,
+    )
+
+
+@app.post("/api/transcript/manual")
+async def add_manual_transcript(req: ManualTranscriptReq):
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个工作区")
+    entry = workspace_mgr.append_transcript(
+        req.speaker,
+        req.text,
+        source="manual",
+        is_me=(req.speaker in ("我", "me") or req.speaker.endswith("(我)")),
+    )
+    if not entry:
+        raise HTTPException(status_code=400, detail="内容不能为空")
+    await broadcast({"type": "transcript_entry", "entry": entry})
+    return {"entry": entry}
+
+
+@app.post("/api/transcript/clear")
+async def clear_transcript(req: Optional[SessionClearReq] = None):
+    body = req or SessionClearReq()
+    try:
+        # Stop live capture if user ends/deletes a meeting while still recording
+        if audio_mgr.is_running:
+            st = audio_mgr.stop()
+            _drain_segment_queue()
+            await broadcast({"type": "audio_status", "audio": st})
+        if body.disconnect_ai:
+            await ai_runner.disconnect()
+        snapshot = workspace_mgr.clear_session(
+            action=body.action,
+            title=body.title,
+            export_prd=body.export_prd,
+        )
+        ai_runner.on_session_cleared()
+        snapshot["agent_status"] = workspace_mgr.get_agent_status()
+        snapshot["ai_runner"] = ai_runner.get_status()
+        await broadcast({"type": "workspace_changed", "state": snapshot})
+        return snapshot
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/sessions/archives")
+async def list_session_archives():
+    if not workspace_mgr.current_workspace:
+        return {"archives": [], "workspace": ""}
+    return {
+        "workspace": str(workspace_mgr.current_workspace),
+        "workspace_name": workspace_mgr.current_workspace.name,
+        "archives": workspace_mgr.list_archives(),
+    }
+
+
+@app.delete("/api/sessions/archives/{archive_id}")
+async def delete_session_archive(archive_id: str):
+    try:
+        removed = workspace_mgr.delete_archive(archive_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="归档记录不存在")
+        archives = workspace_mgr.list_archives()
+        await broadcast({"type": "archives_updated", "archive_count": len(archives)})
+        return {"ok": True, "archives": archives}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sessions/archives/{archive_id}/restore")
+async def restore_session_archive(archive_id: str, req: Optional[ArchiveRestoreReq] = None):
+    body = req or ArchiveRestoreReq()
+    try:
+        if audio_mgr.is_running:
+            st = audio_mgr.stop()
+            _drain_segment_queue()
+            await broadcast({"type": "audio_status", "audio": st})
+        snapshot = workspace_mgr.restore_archive(archive_id, archive_current=body.archive_current)
+        ai_runner.on_session_cleared()
+        snapshot["agent_status"] = workspace_mgr.get_agent_status()
+        snapshot["ai_runner"] = ai_runner.get_status()
+        await broadcast({"type": "workspace_changed", "state": snapshot})
+        return snapshot
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/antigravity/trigger")
+async def trigger_antigravity():
+    try:
+        auto_connected = None
+        if not ai_runner.get_status()["active"] and not ai_runner.is_external_agent_alive():
+            res = await ai_runner.auto_connect_if_enabled(force=True)
+            if res.get("ok"):
+                auto_connected = res.get("display_name")
+        trig = workspace_mgr.trigger_analysis(reason="manual_button")
+        ai_runner.notify_trigger("manual_button")
+        await broadcast({"type": "trigger_sent", "trigger": trig})
+        return {
+            "ok": True,
+            "trigger": trig,
+            "auto_connected": auto_connected,
+            "agent_status": workspace_mgr.get_agent_status(),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ai/status")
+async def get_ai_status(refresh: bool = False):
+    return {
+        "ai_runner": ai_runner.get_status(refresh_clis=refresh),
+        "agent_status": workspace_mgr.get_agent_status(),
+        "hotkey": get_hotkey_status(),
+    }
+
+
+@app.post("/api/ai/config")
+async def update_ai_config(req: AIConfigReq):
+    raw = req.model_dump()
+    connect_now = bool(raw.pop("connect_now", False))
+    connect_mode = raw.pop("connect_mode", None)
+    updates = {k: v for k, v in raw.items() if v is not None}
+
+    hotkey_changed = "quick_hotkey" in updates and str(updates["quick_hotkey"]).strip() != str(
+        workspace_mgr.config.get("quick_hotkey", "")
+    ).strip()
+    cfg = workspace_mgr.update_settings(updates)
+    hk_status = _apply_hotkey_setting(str(cfg.get("quick_hotkey", "") or "")) if hotkey_changed else get_hotkey_status()
+
+    connect_res: Optional[Dict[str, Any]] = None
+    if connect_now:
+        connect_res = await ai_runner.connect(mode=connect_mode or cfg.get("ai_mode", "auto"))
+
+    runner_status = ai_runner.get_status()
+    pub_settings = workspace_mgr.get_public_settings()
+    await broadcast({
+        "type": "ai_config_updated",
+        "settings": pub_settings,
+        "ai_runner": runner_status,
+        "agent_status": workspace_mgr.get_agent_status(),
+        "hotkey": hk_status,
+    })
+    return {
+        "ok": True if connect_res is None else bool(connect_res.get("ok")),
+        "message": (connect_res or {}).get("message") or "AI 配置已保存",
+        "connect": connect_res,
+        "settings": pub_settings,
+        "ai_runner": runner_status,
+        "agent_status": workspace_mgr.get_agent_status(),
+        "hotkey": hk_status,
+    }
+
+
+@app.post("/api/ai/connect")
+async def connect_managed_ai(req: Optional[AIConnectReq] = None):
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
+    body = req or AIConnectReq()
+    res = await ai_runner.connect(
+        mode=body.mode,
+        cli_provider=body.cli_provider,
+        run_initial_if_transcript=body.run_initial,
+    )
+    res["agent_status"] = workspace_mgr.get_agent_status()
+    return res
+
+
+@app.post("/api/ai/disconnect")
+async def disconnect_managed_ai():
+    await ai_runner.disconnect()
+    return {
+        "ok": True,
+        "ai_runner": ai_runner.get_status(),
+        "agent_status": workspace_mgr.get_agent_status(),
+    }
+
+
+@app.post("/api/ai/test")
+async def test_api_connection(req: Optional[APITestReq] = None):
+    override = req.model_dump() if req else None
+    return await ai_runner.test_api_connection(override=override)
+
+
+@app.get("/api/agents/guides")
+async def get_agent_guides():
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个工作区")
+    ws = str(workspace_mgr.current_workspace)
+    prof = workspace_mgr.get_my_profile()
+    return {
+        "workspace": ws,
+        "workspace_name": workspace_mgr.current_workspace.name,
+        "auto_create_available": bridge.get_capabilities()["auto_create_available"],
+        "agent_guides": bridge.build_agent_guides(ws, prof),
+    }
+
+
+@app.post("/api/antigravity/launch")
+async def launch_antigravity():
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个工作区")
+    result = await bridge.create_conversation(
+        str(workspace_mgr.current_workspace),
+        workspace_mgr.current_workspace.name,
+        workspace_mgr.get_my_profile(),
+    )
+    if result.get("conversation_id"):
+        workspace_mgr.record_conversation_id(result["conversation_id"])
+    return result
+
+
+@app.post("/api/antigravity/stop")
+async def stop_antigravity_listener():
+    await ai_runner.disconnect()
+    workspace_mgr.request_agent_stop()
+    return {"ok": True, "agent_status": workspace_mgr.get_agent_status(), "ai_runner": ai_runner.get_status()}
+
+
+@app.post("/api/questions/{qid}/toggle")
+async def toggle_question(qid: str):
+    try:
+        analysis = workspace_mgr.toggle_question_resolved(qid)
+        await broadcast({"type": "analysis_updated", "analysis": analysis})
+        return {"analysis": analysis}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/prd/export")
+async def export_prd():
+    try:
+        out_path = workspace_mgr.export_prd_to_workspace()
+        return {"ok": True, "path": str(out_path)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    ws_clients.add(ws)
+    try:
+        while True:
+            # Keep alive; client may send ping
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_clients.discard(ws)
+    except Exception:
+        ws_clients.discard(ws)
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "--wait":
+        from backend.waiter import run_waiter
+
+        raise SystemExit(run_waiter(sys.argv[2:]))
+
+    import uvicorn
+
+    port = int(os.environ.get("COPILOT_PORT", "8765"))
+    logger.info("Starting 听析 (HearParse) v%s at http://127.0.0.1:%d", get_version(), port)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

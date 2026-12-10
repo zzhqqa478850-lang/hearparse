@@ -1,6 +1,6 @@
 # Third-Party Notices（第三方开源组件与模型声明）
 
-**听析 (HearParse)** 本体为专有软件（见 [LICENSE](LICENSE)）。  
+**听析 (HearParse)** 社区版核心源码采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源（见 [LICENSE](LICENSE) 与 [LICENSING.md](LICENSING.md)）。  
 桌面端二进制发行包内置或按需使用的第三方软件库与离线语音识别模型权重均保留其各自版权，并遵循其上游许可协议。运行时**不包含**任何 GPL / LGPL 依赖（Windows 系统托盘采用原生 Win32 `Shell_NotifyIconW` API 实现）。
 
 ---

@@ -26,7 +26,8 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-16181d?style=flat" />
   <img alt="Offline ASR" src="https://img.shields.io/badge/ASR-SenseVoice--Small%20Offline-16a34a?style=flat" />
   <img alt="AI Engines" src="https://img.shields.io/badge/AI-CLI%20%C2%B7%20API%20%C2%B7%20Ollama-16181d?style=flat" />
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Freeware%20%C2%B7%20All%20Rights%20Reserved-565c69?style=flat" /></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0066cc?style=flat" /></a>
+  <a href="CONTRIBUTING.md"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a?style=flat" /></a>
 </p>
 
 <p>
@@ -39,7 +40,7 @@
 
 <p>
   <sub>
-    免管理员安装 · 内置离线语音模型 · 无需 Python · 个人与团队免费使用 ·
+    AGPL-3.0 开源 · 免管理员安装 · 内置离线语音模型 · 无需 Python ·
     <a href="https://github.com/zzhqqa478850-lang/hearparse/releases">全部版本</a> ·
     <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> ·
     <a href="CHANGELOG.md">更新日志</a>
@@ -54,7 +55,7 @@
 
 </div>
 
-> **仓库说明**：本仓库为 **听析（HearParse）官方发布页、产品官网托管与问题反馈仓库**（专有闭源免费软件，仅分发官方安装包、官网与说明文档，不包含源代码，详见 [LICENSE](LICENSE)）。
+> **开源模式说明**：听析（HearParse）采用 **Open-Core（开源核心）** 模式。本公开仓库全部源码基于 **[GNU AGPL v3.0](LICENSE)** 开源（不含私有的统计服务端与未来可选 `ee/` 商业扩展，双协议商业授权与商标边界详见 [LICENSING.md](LICENSING.md)）；欢迎提 Issue 与 PR（合并外部 PR 需同意 [CLA.md](CLA.md)）。
 
 ---
 
@@ -189,6 +190,30 @@ Get-FileHash .\HearParse-1.0.0-win-x64-Setup.exe -Algorithm SHA256
 - **运行组件**：Microsoft Edge WebView2 Runtime（Windows 11 已自带）
 - **音频设备**：任意扬声器或耳机 + 一个麦克风（无需安装 Python）
 
+### 4. 从源码运行与自行打包（开发者）
+
+环境要求：Windows 10 / 11（64 位）+ Python 3.12（打包安装版另需 [Inno Setup 6](https://jrsoftware.org/isinfo.php)）。
+
+```powershell
+git clone https://github.com/zzhqqa478850-lang/hearparse.git
+cd hearparse
+
+# 浏览器模式（默认 http://127.0.0.1:8765）
+python -m pip install -r requirements.txt
+python -m backend.server
+
+# 原生桌面端模式（Edge WebView2 + 原生 Win32 托盘）
+python -m pip install -r requirements-desktop.txt
+python -m desktop.main
+
+# 自行构建完整离线安装版 + 便携版（输出到 release/）
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
+```
+
+> 扩展接口预留在 [`backend/extensions/`](backend/extensions/README.md)（`ScenarioPack` / `Exporter` / `AIProvider` 与可选 `ee` 启动钩子）；参与贡献请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+<sub>* 注：`v1.0.0` 二进制安装包打包于仓库切换为 `AGPL-3.0` 开源之前，包内随附的 `LICENSE` 文本将在下个发行版同步更新；当前源码与软件授权以本仓库根目录 [LICENSE](LICENSE) 与 [LICENSING.md](LICENSING.md) 为准。</sub>
+
 ---
 
 ## 支持的会议软件与 AI 引擎
@@ -257,7 +282,8 @@ Get-FileHash .\HearParse-1.0.0-win-x64-Setup.exe -Algorithm SHA256
 
 ## 许可协议与第三方声明
 
-- 听析（HearParse）为**免费使用的专有闭源软件**，保留所有权利。`Copyright © 2026 听析 HearParse（作者：马克杯温水）.`
-- 完整授权条款见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-- 安装包内包含的第三方开源组件（无 GPL / LGPL 运行时依赖）与离线语音模型权重遵循各自上游协议，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- 历史版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+- **社区版核心源码**：采用 **GNU Affero General Public License v3.0（`AGPL-3.0`）** 开源，完整正文见 [LICENSE](LICENSE)。`Copyright © 2026 听析 HearParse（作者：马克杯温水）.`
+- **Open-Core、双协议商业授权与商标说明**：见 [LICENSING.md](LICENSING.md)（如需在闭源商业产品中集成或定制，请联系 `19824372747@163.com`）。
+- **贡献与社区规范**：[CONTRIBUTING.md](CONTRIBUTING.md) · [CLA.md](CLA.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md)。
+- **版权与第三方组件声明**：见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（运行时无 GPL / LGPL 第三方依赖；离线语音模型权重遵循各自上游协议）。
+- **版本变更记录**：见 [CHANGELOG.md](CHANGELOG.md)。

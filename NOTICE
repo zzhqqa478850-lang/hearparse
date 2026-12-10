@@ -1,7 +1,10 @@
 听析 (HearParse)
-Copyright © 2026 听析 HearParse（作者：马克杯温水）. All rights reserved.
+Copyright © 2026 听析 HearParse（作者：马克杯温水）.
 
-HearParse is proprietary freeware software distributed under the terms of LICENSE.
+This repository's open-source core (everything outside `ee/`) is licensed under
+the GNU Affero General Public License v3.0 (AGPL-3.0); see LICENSE and
+LICENSING.md for details, including dual-licensing and trademark terms.
+
 Third-party libraries and offline speech recognition model weights included in
 or downloaded by official binary releases remain governed by their respective
 upstream licenses; see THIRD_PARTY_NOTICES.md for full attribution.

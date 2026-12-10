@@ -1,4 +1,37 @@
+# Personal runtime config, logs, and local workspaces
+data/
+*.log
+runtime.json
+.meeting-copilot/
+.env
+.env.*
+
+# Optional commercial extensions & private telemetry backend (not part of public repo)
+ee/
+telemetry-worker/
+
+# Build outputs, installers, staging folder, and large offline model weights
+build/
+dist/
+release/
+public-dist/
+bundled_models/
+installer/version_info.txt
+
+# Local backups & Python caches
+.backup/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+node_modules/
+
+# OS & editor files
 .DS_Store
 Thumbs.db
 desktop.ini
-*.log
+.vscode/
+.idea/

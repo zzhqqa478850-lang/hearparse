@@ -1,0 +1,5 @@
+-r requirements.txt
+pywebview>=5.3
+# Pillow is only needed at build time by scripts/generate_icons.py
+Pillow>=10.0.0
+pyinstaller>=6.10.0

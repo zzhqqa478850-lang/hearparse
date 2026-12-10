@@ -1,0 +1,143 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag name (defaults to v<VERSION>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (Full Offline)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-desktop.txt
+
+      - name: Install Python desktop dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-desktop.txt
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Cache bundled SenseVoice-Small offline model
+        uses: actions/cache@v4
+        with:
+          path: bundled_models/sensevoice
+          key: sensevoice-int8-2025-09-09-v1
+
+      - name: Build Windows installer & portable zip
+        shell: pwsh
+        env:
+          HF_HUB_DISABLE_XET: "1"
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
+
+      - name: Verify built CLI & checksums
+        shell: pwsh
+        run: |
+          & .\dist\HearParse\HearParse.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath .\release\SHA256SUMS.txt
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hearparse-win-x64
+          path: release/*
+
+  # Future platforms (uncomment once platform audio capture drivers are implemented):
+  # build-macos:
+  #   runs-on: macos-latest
+  #   ...
+  # build-linux:
+  #   runs-on: ubuntu-latest
+  #   ...
+
+  publish-release:
+    name: Create GitHub Release
+    needs: [build-windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Recompute unified SHA256SUMS.txt & release notes
+        shell: bash
+        run: |
+          cd dist-release
+          rm -f SHA256SUMS.txt
+          sha256sum HearParse-* | sort -k2 > SHA256SUMS.txt
+          {
+            echo "## 听析 (HearParse) 发行包"
+            echo ""
+            echo "- Windows 安装版已内置离线 \`SenseVoice-Small\` 语音模型，断网即可使用。"
+            echo "- 首次运行若出现 Windows SmartScreen “未知发布者”提示，请在确认 SHA-256 一致后点击 **更多信息 → 仍要运行**。"
+            echo "- 详细更新记录见 [CHANGELOG.md](CHANGELOG.md)。"
+            echo ""
+            echo "### SHA-256 校验值"
+            echo '```text'
+            cat SHA256SUMS.txt
+            echo '```'
+          } > ../release_body.md
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            ver=$(tr -d '[:space:]' < VERSION)
+            echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          # In private source repo, set repository variable PUBLIC_RELEASE_REPO (e.g. "<owner>/hearparse")
+          # and secret PUBLIC_RELEASE_TOKEN (PAT with contents:write on the public repo) to publish
+          # binary installers directly to your public download repo without exposing source code.
+          repository: ${{ vars.PUBLIC_RELEASE_REPO || github.repository }}
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "听析 HearParse ${{ steps.meta.outputs.tag }}"
+          body_path: release_body.md
+          files: dist-release/*
+          draft: false
+          prerelease: false
