@@ -36,7 +36,7 @@ PLATFORM_PATTERNS = {
 
 PLATFORM_META = {
     "win": ("Windows", "Windows 10 1809+ / Windows 11 · x64"),
-    "mac": ("macOS", "Apple 芯片与 Intel · 规划中"),
+    "mac": ("macOS", "Apple 芯片与 Intel · v1.3 规划中"),
     "linux": ("Linux", "x64 · AppImage / deb · 规划中"),
 }
 

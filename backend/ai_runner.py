@@ -43,6 +43,7 @@ from backend.workspace_tools import (
     list_dir,
     normalize_and_merge_analysis,
     parse_analysis_payload,
+    settle_analysis_fast_cards,
     write_analysis_and_prd,
 )
 
@@ -51,6 +52,8 @@ logger = logging.getLogger("hearparse.ai_runner")
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 CLI_TURN_TIMEOUT_SEC = 180.0
 API_REQUEST_TIMEOUT_SEC = 90.0
+FAST_PASS_TIMEOUT_SEC = 25.0
+SLOW_PASS_TIMEOUT_SEC = 120.0
 HEARTBEAT_INTERVAL_SEC = 5.0
 API_KEY_KEEP_SENTINEL = "__KEEP__"
 
@@ -392,12 +395,18 @@ def _format_hotwords_section(hotwords_info: Optional[Dict[str, Any]]) -> str:
     if not isinstance(hotwords_info, dict):
         return ""
     manual = [str(x).strip() for x in (hotwords_info.get("manual") or []) if str(x).strip()]
-    candidates = [str(x).strip() for x in (hotwords_info.get("candidates") or []) if str(x).strip()]
+    auto_terms = [
+        str(x).strip()
+        for x in (hotwords_info.get("auto") or hotwords_info.get("candidates") or [])
+        if str(x).strip()
+    ]
+    manual_lower = {x.lower() for x in manual}
+    auto_dedup = [x for x in auto_terms if x.lower() not in manual_lower]
     lines: List[str] = []
     if manual:
-        lines.append("- 核心业务术语/人名/表名（语音出现同音字或缩写偏差时优先按此纠偏）：" + "、".join(manual[:40]))
-    if candidates:
-        lines.append("- 工作区自动扫描候选词（目录名/README 标题，供参考）：" + "、".join(candidates[:20]))
+        lines.append("- 用户自定义热词（人名/业务黑话，语音同音字或缩写偏差时优先按此纠偏）：" + "、".join(manual[:40]))
+    if auto_dedup:
+        lines.append("- 代码索引自动提取术语（数据表/核心类/路由词，供中英混杂纠偏参考）：" + "、".join(auto_dedup[:32]))
     return "\n".join(lines)
 
 
@@ -405,10 +414,98 @@ def _hotwords_signature(hotwords_info: Optional[Dict[str, Any]]) -> str:
     if not isinstance(hotwords_info, dict):
         return ""
     manual = [str(x).strip() for x in (hotwords_info.get("manual") or []) if str(x).strip()][:40]
-    candidates = [str(x).strip() for x in (hotwords_info.get("candidates") or []) if str(x).strip()][:20]
-    if not manual and not candidates:
+    auto_terms = [
+        str(x).strip()
+        for x in (hotwords_info.get("auto") or hotwords_info.get("candidates") or [])
+        if str(x).strip()
+    ][:32]
+    if not manual and not auto_terms:
         return ""
-    return json.dumps({"m": manual, "c": candidates}, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps({"m": manual, "a": auto_terms}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _extract_fast_hints(merged_fast: Dict[str, Any], raw_candidate: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Extracts Fast Pass preliminary card IDs/titles and suspected files to guide Slow Pass."""
+    fast_cards: List[Dict[str, str]] = []
+    suspected: List[str] = []
+    seen_files: set[str] = set()
+
+    def _add_file(f: str) -> None:
+        s = str(f or "").strip().strip("`")
+        if s and s not in seen_files and len(suspected) < 12:
+            seen_files.add(s)
+            suspected.append(s)
+
+    if isinstance(raw_candidate, dict):
+        raw_sf = raw_candidate.get("suspected_files")
+        if isinstance(raw_sf, list):
+            for f in raw_sf:
+                _add_file(str(f or ""))
+
+    for q in merged_fast.get("open_questions") or []:
+        if isinstance(q, dict) and q.get("confidence_stage") == "fast":
+            fast_cards.append({"category": "open_question", "id": str(q.get("id") or ""), "text": str(q.get("question") or "")[:100]})
+            for rf in q.get("related_files") or []:
+                _add_file(rf)
+    for c in merged_fast.get("code_conflicts") or []:
+        if isinstance(c, dict) and c.get("confidence_stage") == "fast":
+            fast_cards.append({"category": "code_conflict", "id": str(c.get("id") or ""), "text": str(c.get("title") or "")[:100]})
+            if c.get("file"):
+                _add_file(c["file"])
+    for r in merged_fast.get("confirmed_requirements") or []:
+        if isinstance(r, dict) and r.get("confidence_stage") == "fast":
+            fast_cards.append({"category": "confirmed_requirement", "id": str(r.get("id") or ""), "text": str(r.get("content") or "")[:100]})
+            for rf in r.get("related_files") or []:
+                _add_file(rf)
+
+    return {"fast_cards": fast_cards[:12], "suspected_files": suspected}
+
+
+def build_fast_api_messages(
+    workspace: Path,
+    my_profile: Optional[Dict[str, Any]],
+    all_entries: List[Dict[str, Any]],
+    new_entries: List[Dict[str, Any]],
+    existing_analysis: Dict[str, Any],
+    reason: str,
+    *,
+    repo_map: str = "",
+    hotwords_info: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Builds a compact single-shot Fast Pass prompt (no Tool Calling, target latency 2-3s)."""
+    latest_id = int(all_entries[-1]["id"]) if all_entries else 0
+    recent_entries = all_entries[-28:]
+    map_block = (repo_map or "").strip() or "(索引预热中)"
+    hw_section = _format_hotwords_section(hotwords_info)
+    sys_msg = (
+        "你是「听析 (HearParse)」快检通道（Fast Pass）实时会议助手，目标是在 2-3 秒内给出初步预警。\n"
+        f"本人身份：{_format_profile_section(my_profile)}。\n"
+        "快检规则：\n"
+        "- 不需要调用任何工具，仅依据下方紧凑代码索引摘要与热词快速识别：\n"
+        "  1) 需要当场向对方追问的模糊点/边界缺口（`open_questions`）；\n"
+        "  2) 与索引中的表结构/接口/模块明显潜在冲突点（`code_conflicts`）；\n"
+        "  3) 已明确敲定的结论（`confirmed_requirements`）或已明确否决的方案（`rejected_decisions`）。\n"
+        "- 切勿编造不确定的代码行号；可附加可选数组 `suspected_files` 列出值得后台慢通道优先深度查阅的相对路径。\n"
+        "- 保留已有分析中的 `resolved: true` 与既有条目 ID；新增快检条目请分配简洁稳定 ID（如 `q_fast_1`、`c_fast_1`）。\n"
+        "- 只输出一个合法纯 JSON 对象（不要多余说明文字），格式遵循：\n"
+        f"{SCHEMA_GUIDE_TEXT}"
+    )
+    user_parts = [
+        f"工作区：{workspace.name} · 触发：{reason} · 最新条目：#{latest_id}",
+        f"### 紧凑代码索引摘要（Index Summary）\n{map_block}",
+    ]
+    if hw_section:
+        user_parts.append(f"### 项目热词 / 术语表\n{hw_section}")
+    user_parts.extend([
+        f"### 已有分析结果\n```json\n{_compact_existing_analysis(existing_analysis)}\n```",
+        f"### 最近语音转写（{len(recent_entries)} 条）\n{_format_entries(recent_entries)}",
+        f"### 本轮新增发言\n{_format_entries(new_entries) if new_entries else '(复核)'}",
+        f"请立刻输出紧凑纯 JSON（可附 `suspected_files: [...]`，`last_processed_entry_id` = {latest_id}）。",
+    ])
+    return [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": "\n\n".join(user_parts)},
+    ]
 
 
 SCHEMA_GUIDE_TEXT = """{
@@ -541,18 +638,19 @@ def build_api_messages(
     *,
     repo_map: str = "",
     hotwords_info: Optional[Dict[str, Any]] = None,
+    fast_hints: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
     recent_entries = all_entries[-80:]
     map_block = (repo_map or "").strip() or f"```\n{list_dir(workspace, '.', depth=2, limit=80)}\n```"
     hw_section = _format_hotwords_section(hotwords_info)
     tool_hint = (
-        "优先利用用户消息中的 Repo Map 摘要直接定位文件，仅在必要时调用只读工具 `read_file`/`search_code`/`list_dir` 核查真实代码（尽量精简在 1-4 次调用内完成，避免重复盲目扫目录）。"
+        "优先利用用户消息中的代码索引摘要与快检疑似文件直接定位目标文件，调用只读工具 `read_file`/`search_code`/`list_dir` 核查真实源码并补齐精确行号（`path:line_start` 及 `line_start`/`line_end`），精简在 1-4 次调用内完成。"
         if use_tools
-        else "请结合下面提供的工作区 Repo Map 摘要与关键词检索片段直接进行分析。"
+        else "请结合下面提供的工作区代码索引摘要与关键词检索片段直接进行分析，尽量附带索引中的精确文件与行号。"
     )
     sys_msg = (
-        "你是「听析 (HearParse)」实时会议需求旁听助手。\n"
+        "你是「听析 (HearParse)」实时会议需求旁听助手（深度核验通道）。\n"
         f"本人身份：{_format_profile_section(my_profile)}。\n"
         "双通道角色规则：\n"
         "- `[对方发言]` 为对方/需求方（主要需求来源）；识别任务指派与技术名词时注意结合项目热词纠偏中文语音同音字。\n"
@@ -560,7 +658,8 @@ def build_api_messages(
         "- 同一时刻双通道高度重复的句子视为外放回声，以 `[对方发言]` 为准。\n"
         "- 已有 `open_questions` 中 `\"resolved\": true` 的条目必须保留为 `true`。\n"
         "- 讨论过但最终被否决/推翻/砍掉的方案记入 `rejected_decisions[]`（含 `proposal`、`reason`、`source_entry_ids`），不要混入 `confirmed_requirements[]`。\n"
-        "- 在 `open_questions[].reason` 中尽量附上原话编号（如 `#3`）或时间戳（如 `10:15:20`）；在 `confirmed_requirements[]` 中尽量填写 `related_files` 与 `source_entry_ids`。\n"
+        "- 在 `open_questions[].reason` 中尽量附上原话编号（如 `#3`）或时间戳（如 `10:15:20`）；在 `confirmed_requirements[]` 中尽量填写 `related_files` 与 `source_entry_ids`；核查到具体代码位置时尽量填写 `line_start`/`line_end` 并在 `file`/`related_files` 中附带 `:行号`。\n"
+        "- 若提供了快检初检卡片 ID：经代码核实成立的条目请**沿用原 `id`** 以便前端原地无感升级，核实为误报的快检卡片可直接剔除。\n"
         f"- {tool_hint}\n"
         "- 最终回复**必须只输出一个纯 JSON 对象**（不要 Markdown 代码块外的多余文字），字段严格符合：\n"
         f"{SCHEMA_GUIDE_TEXT}"
@@ -568,10 +667,19 @@ def build_api_messages(
     user_parts = [
         f"工作区：{workspace.name} (`{workspace}`)",
         f"触发原因：{reason} · 最新条目：#{latest_id}",
-        f"### 工作区 Repo Map 摘要\n{map_block}",
+        f"### 工作区代码索引摘要\n{map_block}",
     ]
     if hw_section:
         user_parts.append(f"### 项目热词 / 术语表（纠偏参考）\n{hw_section}")
+    if fast_hints and (fast_hints.get("fast_cards") or fast_hints.get("suspected_files")):
+        hint_lines: List[str] = []
+        if fast_hints.get("suspected_files"):
+            hint_lines.append("疑似优先核查文件：" + ", ".join(f"`{f}`" for f in fast_hints["suspected_files"]))
+        if fast_hints.get("fast_cards"):
+            hint_lines.append("快检初步卡片（核验成立请沿用原 ID 并补齐精确行号）：")
+            for fc in fast_hints["fast_cards"]:
+                hint_lines.append(f"- [{fc.get('category')}] id=`{fc.get('id')}`: {fc.get('text')}")
+        user_parts.append("### 快通道初检提示\n" + "\n".join(hint_lines))
     if extra_code_context:
         user_parts.append(f"### 自动代码检索片段\n{extra_code_context}")
     user_parts.extend([
@@ -614,10 +722,34 @@ class ManagedAIRunner:
         self._trigger_event: Optional[asyncio.Event] = None
         self._pending_reason: str = ""
         self._worker_task: Optional[asyncio.Task[Any]] = None
+        self._slow_task: Optional[asyncio.Task[Any]] = None
         self._hb_task: Optional[asyncio.Task[Any]] = None
+        self._turn_seq: int = 0
+        self._analysis_stage: str = "idle"  # "idle" | "fast" | "slow" | "cli_deep" | "verified"
+        self._analysis_lock: Optional[asyncio.Lock] = None
         self._logs: Deque[Dict[str, str]] = deque(maxlen=50)
         self._cached_clis: Optional[List[Dict[str, Any]]] = None
         self._cached_clis_ts: float = 0.0
+
+    def _get_analysis_lock(self) -> asyncio.Lock:
+        if self._analysis_lock is None:
+            self._analysis_lock = asyncio.Lock()
+        return self._analysis_lock
+
+    def _dual_pass_mode(self) -> str:
+        if self._engine == "cli":
+            return "cli_deep"
+        if self._engine == "api":
+            cfg = self._ws_mgr.config
+            if not bool(cfg.get("ai_dual_pass_enabled", True)):
+                return "single_api"
+            enable_tools = bool(cfg.get("ai_api_enable_tools", True))
+            fast_model = str(cfg.get("ai_api_fast_model", "") or "").strip()
+            main_model = str(cfg.get("ai_api_model", "") or "").strip()
+            if enable_tools or (fast_model and fast_model != main_model):
+                return "dual_pass"
+            return "single_api"
+        return ""
 
     # ── Logging & Broadcasting ──────────────────────────────────────────────
     def _log(self, msg: str, level: str = "info") -> None:
@@ -755,9 +887,11 @@ class ManagedAIRunner:
             "ai_api_preset": str(cfg.get("ai_api_preset", "deepseek") or "deepseek"),
             "ai_api_base_url": str(cfg.get("ai_api_base_url", "https://api.deepseek.com/v1") or ""),
             "ai_api_model": str(cfg.get("ai_api_model", "deepseek-chat") or ""),
+            "ai_api_fast_model": str(cfg.get("ai_api_fast_model", "") or ""),
             "ai_api_key_set": bool(raw_key),
             "ai_api_key_masked": mask_api_key(raw_key),
             "ai_api_enable_tools": bool(cfg.get("ai_api_enable_tools", True)),
+            "ai_dual_pass_enabled": bool(cfg.get("ai_dual_pass_enabled", True)),
             "quick_hotkey": str(cfg.get("quick_hotkey", "Ctrl+Alt+L") or ""),
         }
 
@@ -765,9 +899,13 @@ class ManagedAIRunner:
         clis = self.list_clis(refresh=refresh_clis)
         rec_eng, rec_prov, rec_label = self.resolve_preferred_engine()
         api_ok, api_err = self.is_api_configured()
+        slow_running = bool(self._slow_task is not None and not self._slow_task.done())
         return {
             "active": self._active,
             "state": self._state,
+            "analysis_stage": self._analysis_stage,
+            "dual_pass_mode": self._dual_pass_mode(),
+            "slow_running": slow_running,
             "engine": self._engine,
             "provider": self._provider,
             "display_name": self._display_name,
@@ -802,6 +940,8 @@ class ManagedAIRunner:
             hb_file = cdir / "agent_heartbeat.json"
             payload = {
                 "status": status,
+                "analysis_stage": self._analysis_stage,
+                "dual_pass_mode": self._dual_pass_mode(),
                 "agent_name": self._display_name or "AI 助手",
                 "engine": self._engine,
                 "provider": self._provider,
@@ -927,13 +1067,16 @@ class ManagedAIRunner:
 
         self._active = False
         self._state = "stopped"
+        self._analysis_stage = "idle"
         self._pending_reason = ""
         self._cli_session_id = ""
         self._last_cli_hotwords_sig = ""
+        self._turn_seq += 1
 
         if self._trigger_event is not None:
             self._trigger_event.set()
 
+        await self._cancel_slow_task(settle=False)
         await self._terminate_active_proc()
 
         for task in (self._hb_task, self._worker_task):
@@ -947,6 +1090,8 @@ class ManagedAIRunner:
         self._worker_task = None
         self._trigger_event = None
 
+        if prev_ws and prev_ws.exists():
+            await self._settle_lingering_fast_cards(prev_ws, reason="连接已断开，已收口未完成快检卡片", emit=not silent)
         if was_active and prev_ws and prev_ws.exists():
             self._write_heartbeat("idle", prev_ws)
             self._log(f"已断开 {prev_name}")
@@ -959,6 +1104,26 @@ class ManagedAIRunner:
         if was_active and not silent:
             self._emit_status()
 
+    async def on_recording_stopped(self) -> None:
+        """Cleanly settles any in-flight Slow Pass or lingering `fast` cards when recording stops."""
+        ws = self._ws_mgr.current_workspace
+        had_slow = bool(self._slow_task is not None and not self._slow_task.done())
+        if had_slow:
+            self._turn_seq += 1
+            await self._cancel_slow_task(settle=False)
+        if ws and ws.is_dir():
+            settled = await self._settle_lingering_fast_cards(
+                ws,
+                reason="收听已停止，已收口快检卡片",
+                emit=True,
+            )
+            if had_slow or settled:
+                self._analysis_stage = "verified"
+                if self._active:
+                    self._state = "listening"
+                    self._write_heartbeat("listening", ws)
+                    self._emit_status()
+
     async def on_workspace_changed(self, new_workspace: Path) -> None:
         """Seamlessly migrates an active managed runner to the newly selected workspace."""
         if not self._active:
@@ -967,24 +1132,75 @@ class ManagedAIRunner:
         if new_str == self._connected_workspace:
             return
         old_ws = Path(self._connected_workspace) if self._connected_workspace else None
+        self._turn_seq += 1
+        await self._cancel_slow_task(settle=False)
         if old_ws and old_ws.exists():
+            await self._settle_lingering_fast_cards(old_ws, reason="切换工作区，已收口快检卡片", emit=False)
             self._write_heartbeat("idle", old_ws)
         await self._terminate_active_proc()
         self._connected_workspace = new_str
         self._cli_session_id = ""
         self._last_cli_hotwords_sig = ""
         self._state = "listening"
+        self._analysis_stage = "idle"
         self._last_error = ""
         self._write_heartbeat("listening", new_workspace)
         self._log(f"已随工作区切换至：{new_workspace.name}")
         self._emit_status()
 
     def on_session_cleared(self) -> None:
-        """Resets CLI session context when starting a brand-new meeting."""
+        """Resets CLI session context & invalidates any stale background slow pass."""
+        self._turn_seq += 1
+        if self._slow_task is not None and not self._slow_task.done():
+            self._slow_task.cancel()
+        self._slow_task = None
+        self._analysis_stage = "idle"
         self._cli_session_id = ""
         self._last_cli_hotwords_sig = ""
         if self._active:
             self._log("已清空会议记录，下轮将开启全新分析上下文")
+
+    async def _cancel_slow_task(self, *, settle: bool = False, settle_reason: str = "") -> None:
+        task = self._slow_task
+        self._slow_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        if settle and self._ws_mgr.current_workspace:
+            await self._settle_lingering_fast_cards(self._ws_mgr.current_workspace, reason=settle_reason)
+
+    async def _settle_lingering_fast_cards(
+        self,
+        ws: Path,
+        reason: str = "",
+        *,
+        emit: bool = True,
+    ) -> bool:
+        """Converts any remaining `confidence_stage == 'fast'` cards to `'verified'` so UI never hangs."""
+        if not ws or not ws.is_dir():
+            return False
+        af = ws / ".meeting-copilot" / "analysis.json"
+        if not af.is_file():
+            return False
+        async with self._get_analysis_lock():
+            try:
+                current = json.loads(af.read_text(encoding="utf-8"))
+            except Exception:
+                return False
+            settled, changed = settle_analysis_fast_cards(current)
+            if not changed:
+                return False
+            my_profile = self._ws_mgr.get_my_profile()
+            write_analysis_and_prd(ws, settled, my_profile=my_profile, agent_name=self._display_name or "AI 助手")
+        if reason:
+            self._log(reason)
+        if emit and str(self._ws_mgr.current_workspace or "") == str(ws):
+            self._emit({"type": "analysis_updated", "stage": "verified", "settled": True, "analysis": settled})
+            self._emit({"type": "prd_updated", "prd_markdown": self._ws_mgr.get_prd_markdown()})
+        return True
 
     def notify_trigger(self, reason: str = "trigger") -> bool:
         """Wakes the worker loop immediately (coalesces overlapping triggers)."""
@@ -1049,25 +1265,107 @@ class ManagedAIRunner:
         latest_id = int(all_entries[-1]["id"]) if all_entries else last_done
         my_profile = self._ws_mgr.get_my_profile()
 
+        # Advance turn sequence and cancel any stale background slow pass
+        self._turn_seq += 1
+        turn_id = self._turn_seq
+        await self._cancel_slow_task(settle=False)
+
+        use_dual_pass = self._dual_pass_mode() == "dual_pass"
         self._state = "analyzing"
+        self._analysis_stage = "fast" if use_dual_pass else ("cli_deep" if self._engine == "cli" else "slow")
         self._last_error = ""
         self._write_heartbeat("analyzing", ws)
         self._emit_status()
 
         t0 = time.monotonic()
-        self._log(f"开始分析（{reason}，新增 {len(new_entries)} 条 / 共 {len(all_entries)} 条）")
+        mode_tag = "双通道快检" if use_dual_pass else ("CLI 深度核查" if self._engine == "cli" else "API 分析")
+        self._log(f"开始{mode_tag}（{reason}，新增 {len(new_entries)} 条 / 共 {len(all_entries)} 条）")
 
         analysis_file = ws / ".meeting-copilot" / "analysis.json"
         mtime_before = analysis_file.stat().st_mtime if analysis_file.exists() else 0.0
-        hotwords_info = await asyncio.to_thread(self._ws_mgr.get_workspace_hotwords, ws)
-        repo_map_holder: Dict[str, Optional[str]] = {"text": None}
+        # Fast (<1s) incremental refresh before analysis so symbols & auto hotwords reflect latest edits
+        index_info = await asyncio.to_thread(self._ws_mgr.sync_workspace_index_incremental, ws)
+        hotwords_info = await asyncio.to_thread(self._ws_mgr.get_workspace_hotwords, ws, allow_sync_scan=False)
+        repo_map_text = str((index_info or {}).get("text") or "")
 
         async def _get_repo_map_text() -> str:
-            if repo_map_holder["text"] is None:
-                info = await asyncio.to_thread(self._ws_mgr.get_repo_map, ws)
-                repo_map_holder["text"] = str((info or {}).get("text") or "")
-            return repo_map_holder["text"] or ""
+            return repo_map_text
 
+        # ── Dual-Pass Path (API Mode: Fast Pass 2-4s -> Async Slow Pass) ────
+        if self._engine == "api" and use_dual_pass:
+            fast_hints: Optional[Dict[str, Any]] = None
+            try:
+                fast_cand, fast_note = await self._execute_api_fast_pass(
+                    ws,
+                    my_profile,
+                    all_entries,
+                    new_entries,
+                    existing,
+                    reason,
+                    repo_map=repo_map_text,
+                    hotwords_info=hotwords_info,
+                )
+                if turn_id != self._turn_seq or not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
+                    return
+                fast_elapsed = time.monotonic() - t0
+                if fast_cand is not None:
+                    async with self._get_analysis_lock():
+                        if turn_id != self._turn_seq:
+                            return
+                        fresh_existing = self._ws_mgr.get_analysis()
+                        merged_fast = normalize_and_merge_analysis(
+                            fast_cand,
+                            fresh_existing,
+                            latest_id,
+                            my_profile=my_profile,
+                            stage="fast",
+                            turn_id=turn_id,
+                        )
+                        write_analysis_and_prd(ws, merged_fast, my_profile=my_profile, agent_name=self._display_name)
+                    fast_hints = _extract_fast_hints(merged_fast, fast_cand)
+                    self._last_run_sec = fast_elapsed
+                    self._last_run_at = datetime.now().strftime("%H:%M:%S")
+                    self._emit({
+                        "type": "analysis_updated",
+                        "stage": "fast",
+                        "turn_id": turn_id,
+                        "analysis": merged_fast,
+                    })
+                    self._log(f"快通道已推初步卡片（{fast_elapsed:.1f}s · {fast_note}），后台启动深度核验…")
+                else:
+                    self._log(f"快通道未产出有效 JSON（{fast_elapsed:.1f}s），直接转入后台深度核验")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                fast_elapsed = time.monotonic() - t0
+                self._log(f"快通道降级跳过（{fast_elapsed:.1f}s）：{str(exc)[:160]}，直接启动深度核验", level="error")
+
+            if turn_id != self._turn_seq or not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
+                return
+
+            # Spawn background Slow Pass so worker loop stays free to accept newer triggers
+            self._analysis_stage = "slow"
+            self._state = "analyzing"
+            self._write_heartbeat("analyzing", ws)
+            self._emit_status()
+            self._slow_task = asyncio.create_task(
+                self._run_slow_pass_task(
+                    turn_id=turn_id,
+                    ws=ws,
+                    my_profile=my_profile,
+                    all_entries=all_entries,
+                    new_entries=new_entries,
+                    latest_id=latest_id,
+                    reason=reason,
+                    repo_map_text=repo_map_text,
+                    hotwords_info=hotwords_info,
+                    fast_hints=fast_hints,
+                ),
+                name=f"ai-slow-pass-{turn_id}",
+            )
+            return
+
+        # ── Single-Pass Path (CLI Deep Mode or Single-Pass API) ─────────────
         try:
             if self._engine == "cli":
                 candidate, detail_note = await self._execute_cli_turn(
@@ -1081,7 +1379,6 @@ class ManagedAIRunner:
                     get_repo_map_text=_get_repo_map_text,
                 )
             elif self._engine == "api":
-                repo_map_text = await _get_repo_map_text()
                 candidate, detail_note = await self._execute_api_turn(
                     ws,
                     my_profile,
@@ -1095,7 +1392,7 @@ class ManagedAIRunner:
             else:
                 raise RuntimeError(f"未知引擎类型: {self._engine}")
 
-            if not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
+            if turn_id != self._turn_seq or not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
                 return
 
             elapsed = time.monotonic() - t0
@@ -1103,18 +1400,23 @@ class ManagedAIRunner:
             self._last_run_at = datetime.now().strftime("%H:%M:%S")
             self._turns_completed += 1
 
-            # Re-read latest existing analysis in case user toggled a checkbox mid-turn
-            fresh_existing = self._ws_mgr.get_analysis()
             mtime_after = analysis_file.stat().st_mtime if analysis_file.exists() else 0.0
 
             if candidate is not None:
-                merged = normalize_and_merge_analysis(
-                    candidate, fresh_existing, latest_id, my_profile=my_profile
-                )
-                write_analysis_and_prd(ws, merged, my_profile=my_profile, agent_name=self._display_name)
-                # Keep waiter cursor synced in case user later attaches desktop AI
+                async with self._get_analysis_lock():
+                    fresh_existing = self._ws_mgr.get_analysis()
+                    merged = normalize_and_merge_analysis(
+                        candidate,
+                        fresh_existing,
+                        latest_id,
+                        my_profile=my_profile,
+                        stage="verified",
+                        turn_id=turn_id,
+                    )
+                    write_analysis_and_prd(ws, merged, my_profile=my_profile, agent_name=self._display_name)
                 self._sync_cursor(ws, latest_id)
-                self._emit({"type": "analysis_updated", "analysis": merged})
+                self._analysis_stage = "verified"
+                self._emit({"type": "analysis_updated", "stage": "verified", "turn_id": turn_id, "analysis": merged})
                 self._emit({"type": "prd_updated", "prd_markdown": self._ws_mgr.get_prd_markdown()})
                 q_cnt = sum(1 for q in merged["open_questions"] if not q.get("resolved"))
                 c_cnt = len(merged["code_conflicts"])
@@ -1123,8 +1425,8 @@ class ManagedAIRunner:
                 extra = f" · {detail_note}" if detail_note else ""
                 self._log(f"完成分析（{elapsed:.1f}s{extra}）：{q_cnt} 待追问 / {c_cnt} 冲突 / {r_cnt} 需求 / {rj_cnt} 已否决")
             elif mtime_after > mtime_before:
-                # Fallback: CLI agent directly updated analysis.json itself
                 self._sync_cursor(ws, latest_id)
+                self._analysis_stage = "verified"
                 self._log(f"检测到助手已直接写入 analysis.json（{elapsed:.1f}s）")
             else:
                 raise RuntimeError("模型返回内容未能解析为有效的 analysis.json 结构")
@@ -1140,10 +1442,111 @@ class ManagedAIRunner:
                 err_text = err_text[:260] + "…"
             self._last_error = err_text
             self._state = "error"
+            self._analysis_stage = "idle"
             self._log(f"本轮分析失败（{elapsed:.1f}s）：{err_text}", level="error")
             self._emit({"type": "ai_error", "message": f"{self._display_name} 分析失败：{err_text}"})
         finally:
             if self._active:
+                self._write_heartbeat("listening", ws)
+                self._emit_status()
+
+    async def _run_slow_pass_task(
+        self,
+        *,
+        turn_id: int,
+        ws: Path,
+        my_profile: Dict[str, Any],
+        all_entries: List[Dict[str, Any]],
+        new_entries: List[Dict[str, Any]],
+        latest_id: int,
+        reason: str,
+        repo_map_text: str,
+        hotwords_info: Optional[Dict[str, Any]],
+        fast_hints: Optional[Dict[str, Any]],
+    ) -> None:
+        t0 = time.monotonic()
+        try:
+            existing_snapshot = self._ws_mgr.get_analysis()
+            candidate, detail_note = await asyncio.wait_for(
+                self._execute_api_turn(
+                    ws,
+                    my_profile,
+                    all_entries,
+                    new_entries,
+                    existing_snapshot,
+                    reason,
+                    repo_map=repo_map_text,
+                    hotwords_info=hotwords_info,
+                    fast_hints=fast_hints,
+                ),
+                timeout=SLOW_PASS_TIMEOUT_SEC,
+            )
+
+            # Drop stale slow result if a newer turn superseded us or workspace changed
+            if turn_id != self._turn_seq or not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
+                return
+
+            elapsed = time.monotonic() - t0
+            self._last_run_sec = elapsed
+            self._last_run_at = datetime.now().strftime("%H:%M:%S")
+            self._turns_completed += 1
+
+            if candidate is None:
+                raise RuntimeError("深度核验返回内容未能解析为有效的 analysis.json 结构")
+
+            async with self._get_analysis_lock():
+                if turn_id != self._turn_seq or str(self._ws_mgr.current_workspace or "") != str(ws):
+                    return
+                fresh_existing = self._ws_mgr.get_analysis()
+                merged = normalize_and_merge_analysis(
+                    candidate,
+                    fresh_existing,
+                    latest_id,
+                    my_profile=my_profile,
+                    stage="verified",
+                    turn_id=turn_id,
+                )
+                write_analysis_and_prd(ws, merged, my_profile=my_profile, agent_name=self._display_name)
+
+            self._sync_cursor(ws, latest_id)
+            self._analysis_stage = "verified"
+            self._state = "listening"
+            self._emit({"type": "analysis_updated", "stage": "verified", "turn_id": turn_id, "analysis": merged})
+            self._emit({"type": "prd_updated", "prd_markdown": self._ws_mgr.get_prd_markdown()})
+            q_cnt = sum(1 for q in merged["open_questions"] if not q.get("resolved"))
+            c_cnt = len(merged["code_conflicts"])
+            r_cnt = len(merged["confirmed_requirements"])
+            rj_cnt = len(merged.get("rejected_decisions") or [])
+            extra = f" · {detail_note}" if detail_note else ""
+            self._log(f"慢通道深度核验完成（{elapsed:.1f}s{extra}）：{q_cnt} 待追问 / {c_cnt} 冲突 / {r_cnt} 需求 / {rj_cnt} 已否决")
+        except asyncio.CancelledError:
+            # Superseded by newer turn or explicitly cancelled by caller (caller handles settlement)
+            raise
+        except asyncio.TimeoutError:
+            if turn_id != self._turn_seq:
+                return
+            elapsed = time.monotonic() - t0
+            err_text = f"深度核验超时（>{int(SLOW_PASS_TIMEOUT_SEC)}s）"
+            self._last_error = err_text
+            self._analysis_stage = "verified"
+            self._state = "listening"
+            await self._settle_lingering_fast_cards(ws, reason=f"{err_text}，已保留快检结果并收口状态")
+            self._emit({"type": "ai_error", "message": f"{self._display_name} {err_text}，已保留快检卡片"})
+        except Exception as exc:
+            if turn_id != self._turn_seq:
+                return
+            elapsed = time.monotonic() - t0
+            err_text = (str(exc).strip() or repr(exc))[:220]
+            self._last_error = err_text
+            self._analysis_stage = "verified"
+            self._state = "error"
+            self._log(f"慢通道核验失败（{elapsed:.1f}s）：{err_text}", level="error")
+            await self._settle_lingering_fast_cards(ws, reason="深度核验失败，已收口快检卡片避免卡死")
+            self._emit({"type": "ai_error", "message": f"{self._display_name} 深度核验失败：{err_text}"})
+        finally:
+            if turn_id == self._turn_seq and self._active:
+                if self._state == "analyzing":
+                    self._state = "listening"
                 self._write_heartbeat("listening", ws)
                 self._emit_status()
 
@@ -1392,6 +1795,73 @@ class ManagedAIRunner:
                 raise _APIHTTPError(resp.status_code, body_preview)
             return resp.json()
 
+    async def _post_chat_completions_resilient(
+        self,
+        url: str,
+        api_key: str,
+        payload: Dict[str, Any],
+        timeout_sec: float = API_REQUEST_TIMEOUT_SEC,
+    ) -> Dict[str, Any]:
+        """Retries once without `temperature` for reasoning models (o1/o3/R1/etc.) that reject it."""
+        try:
+            return await self._post_chat_completions(url, api_key, payload, timeout_sec=timeout_sec)
+        except _APIHTTPError as exc:
+            low = exc.body.lower()
+            if (
+                "temperature" in payload
+                and exc.status in (400, 422)
+                and any(kw in low for kw in ("temperature", "unsupported", "not supported", "invalid_request"))
+            ):
+                self._log("模型不支持自定义 temperature 参数，自动省略后重试")
+                retry_payload = {k: v for k, v in payload.items() if k != "temperature"}
+                return await self._post_chat_completions(url, api_key, retry_payload, timeout_sec=timeout_sec)
+            raise
+
+    async def _execute_api_fast_pass(
+        self,
+        ws: Path,
+        my_profile: Dict[str, Any],
+        all_entries: List[Dict[str, Any]],
+        new_entries: List[Dict[str, Any]],
+        existing: Dict[str, Any],
+        reason: str,
+        *,
+        repo_map: str = "",
+        hotwords_info: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], str]:
+        cfg = self._ws_mgr.config
+        ok, err = self.is_api_configured(cfg)
+        if not ok:
+            raise RuntimeError(err)
+        url = normalize_chat_completions_url(str(cfg.get("ai_api_base_url", "")))
+        api_key = str(cfg.get("ai_api_key", "") or "").strip()
+        fast_model = str(cfg.get("ai_api_fast_model", "") or "").strip() or str(cfg.get("ai_api_model", "") or "").strip()
+        messages = build_fast_api_messages(
+            ws,
+            my_profile,
+            all_entries,
+            new_entries,
+            existing,
+            reason,
+            repo_map=repo_map,
+            hotwords_info=hotwords_info,
+        )
+        payload: Dict[str, Any] = {
+            "model": fast_model,
+            "messages": messages,
+            "temperature": 0.15,
+        }
+        try:
+            data = await self._post_chat_completions_resilient(
+                url, api_key, payload, timeout_sec=FAST_PASS_TIMEOUT_SEC
+            )
+        except _APIHTTPError as exc:
+            raise RuntimeError(f"HTTP {exc.status}：{exc.body}") from exc
+        content = _extract_oai_message_text(data)
+        parsed, _ = parse_analysis_payload(content)
+        short_m = fast_model.split("/")[-1][:24]
+        return parsed, f"快检 · {short_m}"
+
     async def _execute_api_turn(
         self,
         ws: Path,
@@ -1403,6 +1873,7 @@ class ManagedAIRunner:
         *,
         repo_map: str = "",
         hotwords_info: Optional[Dict[str, Any]] = None,
+        fast_hints: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         cfg = self._ws_mgr.config
         ok, err = self.is_api_configured(cfg)
@@ -1428,6 +1899,7 @@ class ManagedAIRunner:
                     reason,
                     repo_map=repo_map,
                     hotwords_info=hotwords_info,
+                    fast_hints=fast_hints,
                 )
             except _APIHTTPError as exc:
                 low = exc.body.lower()
@@ -1452,6 +1924,7 @@ class ManagedAIRunner:
             extra_code_context=kw_ctx,
             repo_map=repo_map,
             hotwords_info=hotwords_info,
+            fast_hints=fast_hints,
         )
         payload: Dict[str, Any] = {
             "model": model,
@@ -1459,7 +1932,7 @@ class ManagedAIRunner:
             "temperature": 0.2,
         }
         try:
-            data = await self._post_chat_completions(url, api_key, payload)
+            data = await self._post_chat_completions_resilient(url, api_key, payload)
         except _APIHTTPError as exc:
             raise RuntimeError(f"HTTP {exc.status}：{exc.body}") from exc
         content = _extract_oai_message_text(data)
@@ -1481,6 +1954,7 @@ class ManagedAIRunner:
         *,
         repo_map: str = "",
         hotwords_info: Optional[Dict[str, Any]] = None,
+        fast_hints: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         messages = build_api_messages(
             ws,
@@ -1492,6 +1966,7 @@ class ManagedAIRunner:
             use_tools=True,
             repo_map=repo_map,
             hotwords_info=hotwords_info,
+            fast_hints=fast_hints,
         )
         max_rounds = 6
         tool_calls_used = 0
@@ -1507,7 +1982,7 @@ class ManagedAIRunner:
                 payload["tools"] = OPENAI_READONLY_TOOLS
                 payload["tool_choice"] = "auto"
 
-            data = await self._post_chat_completions(url, api_key, payload)
+            data = await self._post_chat_completions_resilient(url, api_key, payload)
             choices = data.get("choices") or []
             if not choices:
                 raise RuntimeError("API 响应缺少 choices 字段")

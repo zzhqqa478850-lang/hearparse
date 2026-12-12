@@ -1,0 +1,286 @@
+/* finesse · register=product · design-language=apple · apple-mode=app
+ * A=parchment+action-blue · B=system-600/400/300 · C=three-col-workbench · D=feedback-scale · E=flat-hairline */
+:root {
+  /* Apple Design System Tokens (apple/DESIGN.md + WCAG AA workspace polarity) */
+  --primary: #0066cc;
+  --primary-hover: #005bb5;
+  --primary-focus: #0071e3;
+  --primary-on-dark: #2997ff;
+  --primary-on-dark-peak: #99ccff;
+  --primary-soft: rgba(0, 102, 204, .09);
+  --primary-tint: #f2f7fd;
+  --primary-line: rgba(0, 102, 204, .24);
+  --primary-ring: rgba(0, 113, 227, .16);
+  --primary-ping: rgba(0, 102, 204, .18);
+  --on-primary: #ffffff;
+
+  /* Surfaces */
+  --canvas: #f5f5f7;
+  --surface: #ffffff;
+  --surface-pearl: #fafafc;
+  --surface-well: #f0f0f3;
+  --surface-well-deep: #e8e8ed;
+  --surface-hover: #f5f5f7;
+  --surface-active: #ebebef;
+  --surface-chip: rgba(210, 210, 215, .64);
+  --surface-chip-hover: rgba(210, 210, 215, .92);
+  --surface-black: #000000;
+  --surface-tile-1: #272729;
+  --surface-tile-2: #2a2a2c;
+  --surface-tile-3: #252527;
+
+  /* Functional Translucent Chrome (solid fallbacks first, then @supports blur) */
+  --glass-bar-solid: #f5f5f7;
+  --glass-bar: rgba(245, 245, 247, .82);
+  --glass-drawer-solid: #ffffff;
+  --glass-drawer: rgba(255, 255, 255, .92);
+  --glass-drawer-head-solid: #f5f5f7;
+  --glass-drawer-head: rgba(245, 245, 247, .86);
+  --glass-dark-solid: #1d1d1f;
+  --glass-dark: rgba(29, 29, 31, .88);
+  --glass-err-solid: #b81d18;
+  --glass-err: rgba(184, 29, 24, .92);
+  --scrim-bg: rgba(0, 0, 0, .28);
+  --win-ctl-hover: rgba(0, 0, 0, .06);
+  --win-ctl-active: rgba(0, 0, 0, .105);
+  --win-close-hover: #c42b1c;
+  --win-close-active: #b12416;
+  --win-frame-ring: rgba(0, 0, 0, .10);
+
+  /* Ink & Typography Colors (AA >= 4.5:1 on light & dark surfaces) */
+  --ink: #1d1d1f;
+  --ink-80: #333333;
+  --muted: #606067;
+  --faint: #6e6e73;
+  --disabled: #7a7a7a;
+  --on-dark: #ffffff;
+  --on-dark-muted: #cccccc;
+  --on-dark-faint: #98989d;
+  --on-dark-subtle: #6e6e73;
+  --code-on-dark: #e5e5ea;
+  --code-link-dark: #99ccff;
+
+  /* Hairlines & Dividers */
+  --hairline: #e0e0e0;
+  --line: rgba(0, 0, 0, .08);
+  --line-soft: #f0f0f0;
+  --line-strong: rgba(0, 0, 0, .16);
+  --line-dark: rgba(255, 255, 255, .14);
+  --line-on-dark-soft: rgba(255, 255, 255, .08);
+  --ring-soft: rgba(0, 0, 0, .04);
+  --white-well: rgba(255, 255, 255, .18);
+  --white-well-live: rgba(255, 255, 255, .24);
+  --white-tag: rgba(255, 255, 255, .16);
+  --white-tag-ink: rgba(255, 255, 255, .90);
+  --ak-wave-s1: rgba(255, 255, 255, .38);
+  --ak-wave-f1: rgba(255, 255, 255, .11);
+  --ak-wave-s2: rgba(255, 255, 255, .24);
+  --ak-wave-f2: rgba(255, 255, 255, .065);
+  --ak-wave-s3: rgba(255, 255, 255, .14);
+  --ak-wave-f3: rgba(255, 255, 255, .035);
+  --ak-sheen: rgba(255, 255, 255, .16);
+  --ak-ring-blue: rgba(0, 102, 204, .34);
+  --ak-ring-live: rgba(215, 0, 21, .34);
+  --scroll-thumb: rgba(0, 0, 0, .16);
+  --scroll-thumb-hover: rgba(0, 0, 0, .28);
+  --surface-transparent: rgba(255, 255, 255, 0);
+  --surface-fade: rgba(255, 255, 255, .96);
+
+  /* Restrained Semantic Status Tokens (indicators & risk badges only) */
+  --status-live: #d70015;
+  --status-live-hover: #bd0012;
+  --status-live-dot: #ff3b30;
+  --status-live-peak: #ff9a94;
+  --status-live-soft: rgba(215, 0, 21, .085);
+  --status-live-line: rgba(215, 0, 21, .22);
+  --status-live-tint: #fff6f6;
+  --status-live-pulse-hi: rgba(215, 0, 21, .24);
+  --status-live-pulse-lo: rgba(215, 0, 21, .06);
+
+  --status-ok: #1b7f37;
+  --status-ok-dot: #30d158;
+  --status-ok-peak: #8ce9a2;
+  --status-ok-soft: rgba(27, 127, 55, .085);
+  --status-ok-row: rgba(27, 127, 55, .055);
+  --status-ok-line: rgba(27, 127, 55, .20);
+  --status-ok-halo: rgba(27, 127, 55, .16);
+
+  --status-warn: #8a5300;
+  --status-warn-dot: #ff9f0a;
+  --status-warn-soft: rgba(180, 105, 0, .095);
+  --status-warn-line: rgba(180, 105, 0, .24);
+  --status-warn-halo: rgba(180, 105, 0, .20);
+
+  --dot-idle: #a1a1a6;
+  --stroke-muted: #c7c7cc;
+  --note-row: rgba(0, 0, 0, .03);
+  --neutral-pill: rgba(0, 0, 0, .055);
+  --bubble-other: #f0f0f4;
+  --bubble-other-linked: #e6f0fb;
+  --bubble-av-other-bg: #e8e8ed;
+  --bubble-av-other-ink: #3a3a3c;
+  --bubble-note-bg: #f5f5f7;
+  --bubble-me-ring: rgba(0, 113, 227, .28);
+
+  /* Oscilloscope Canvas Grid Tokens */
+  --scope-grid-mid: rgba(255, 255, 255, .18);
+  --scope-grid-sub: rgba(255, 255, 255, .055);
+  --scope-grid-v: rgba(255, 255, 255, .04);
+
+  /* Single Floating Overlay Elevation & Whisper Island Rim */
+  --shadow-overlay: 0 18px 50px rgba(0, 0, 0, .18);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .06);
+  --shadow-island: 0 1px 3px rgba(0, 0, 0, .07), 0 0.5px 1px rgba(0, 0, 0, .04);
+  --shadow-mini-island: 0 10px 26px rgba(0, 0, 0, .20), 0 2px 6px rgba(0, 0, 0, .14);
+  --mi-blue-glow: rgba(41, 151, 255, .62);
+  --mi-green-glow: rgba(48, 209, 88, .62);
+  --mi-btn-bg: rgba(255, 255, 255, .12);
+  --mi-btn-hover: rgba(255, 255, 255, .22);
+  --mi-divider: rgba(255, 255, 255, .14);
+  --rp-hl-bg: rgba(0, 0, 0, .052);
+
+  /* Apple Shape Scale (rounded.xs / sm / md / lg / pill) */
+  --r-xs: 5px;
+  --r-sm: 8px;
+  --r-md: 11px;
+  --r-lg: 18px;
+  --r-pill: 9999px;
+
+  /* Motion Curves */
+  --spring: cubic-bezier(.22, 1, .36, 1);
+  --spring-pop: cubic-bezier(.34, 1.38, .64, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+
+  /* System Typography (zero external fonts, strict 300 / 400 / 600 weight ladder) */
+  --f-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --f-sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --f-serif: var(--f-display);
+  --f-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --head-h: 46px;
+  --z-nav: 20;
+  --z-overlay: 90;
+  --z-toast: 200;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow-x: clip; }
+body {
+  font-family: var(--f-sans);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.52;
+  overflow-y: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--primary-focus); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip-link {
+  position: fixed; left: 12px; top: -48px; z-index: 300;
+  padding: 8px 16px; border-radius: var(--r-pill);
+  background: var(--primary); color: var(--on-primary);
+  font-size: 12.5px; font-weight: 600; text-decoration: none;
+  transition: top .18s var(--spring);
+}
+.skip-link:focus { top: 8px; }
+[hidden] { display: none !important; }
+.mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+svg.i { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Quiet macOS-style scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: var(--r-pill); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+
+
+/* ───────── Apple Button & Input Grammar (flat, zero shadow, scale 0.95 active) ───────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 32px; padding: 0 13px; border-radius: var(--r-pill);
+  background: var(--surface-pearl); color: var(--ink-80);
+  border: 1px solid var(--line);
+  font-size: 12px; font-weight: 400; white-space: nowrap; flex-shrink: 0;
+  transition: transform .16s var(--spring), background .15s, border-color .15s, color .15s;
+}
+.btn:hover { background: var(--surface-well); border-color: var(--line-strong); color: var(--ink); }
+.btn:active { transform: scale(.95); }
+.btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+/* Primary CTA: Apple Action Blue solid pill */
+.btn-dark {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.btn-dark:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
+.btn-dark svg.i { color: var(--on-primary); }
+
+/* Secondary CTA: Apple ghost blue pill ("Learn more" grammar) */
+.btn-ghost-blue {
+  background: var(--surface);
+  color: var(--primary);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.btn-ghost-blue:hover { background: var(--primary-tint); border-color: var(--primary-hover); color: var(--primary-hover); }
+.btn-ghost-blue svg.i { color: var(--primary); }
+
+.btn-sm { height: 29px; padding: 0 11px; font-size: 11.5px; }
+.btn-icon {
+  width: 30px; height: 30px; padding: 0; border-radius: var(--r-pill);
+  background: var(--surface-chip); border: 0; color: var(--ink);
+}
+.btn-icon:hover { background: var(--surface-chip-hover); color: var(--ink); }
+.btn.is-spinning svg.i { animation: spin .65s var(--spring); }
+@keyframes spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+
+input[type="text"], input[type="password"], select {
+  height: 36px; width: 100%;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  padding: 0 11px; font-size: 12.5px; font-weight: 400; outline: none;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+select { padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--disabled); }
+input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color: var(--primary-focus); box-shadow: 0 0 0 3px var(--primary-ring); }
+
+/* Clean Quiet Pill Badges */
+.pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 21px; padding: 0 8px; border-radius: var(--r-xs);
+  font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  letter-spacing: 0;
+}
+.pill.round { border-radius: var(--r-pill); padding: 0 9px; }
+.pill.dark { background: var(--ink); color: var(--on-dark); }
+.pill.neutral { background: var(--neutral-pill); color: var(--muted); }
+.pill.orange-solid { background: var(--primary); color: var(--on-primary); }
+.pill.orange { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-line); }
+.pill.azure { background: var(--primary-soft); color: var(--primary); }
+.pill.azure-bd { background: var(--surface); color: var(--primary); border: 1px solid var(--primary-line); }
+.pill.green { background: var(--status-ok-soft); color: var(--status-ok); }
+.pill.crimson { background: var(--status-live-soft); color: var(--status-live); }
+.pill.amber { background: var(--status-warn-soft); color: var(--status-warn); }
+
+/* FileChip */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px 0 8px; border-radius: var(--r-xs);
+  background: var(--canvas); border: 1px solid var(--line);
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 400; color: var(--ink-80);
+  max-width: 100%;
+  transition: border-color .15s, background .15s, color .15s, transform .14s var(--spring);
+}
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip svg.i { width: 11px; height: 11px; color: var(--faint); }
+.chip:hover { background: var(--primary-tint); border-color: var(--primary-line); color: var(--primary); }
+.chip:hover svg.i { color: var(--primary); }
+.chip:active { transform: scale(.96); }

@@ -3,9 +3,9 @@
 window.HEARPARSE_RELEASE = {
   "schema": 1,
   "latest": {
-    "version": "1.1.0",
-    "date": "2026-12-10",
-    "notes": "听析 HearParse v1.1.0",
+    "version": "1.2.0",
+    "date": "2026-12-12",
+    "notes": "听析 HearParse v1.2.0",
     "platforms": {
       "win": {
         "status": "available",
@@ -14,24 +14,24 @@ window.HEARPARSE_RELEASE = {
         "assets": [
           {
             "kind": "setup",
-            "name": "HearParse-1.1.0-win-x64-Setup.exe",
-            "size": 223505767,
-            "sha256": "0dce4d52267abc44a6222d0ac6456bc19344347b8c0445882dcd9ae72fe29d80",
-            "url": "../release/HearParse-1.1.0-win-x64-Setup.exe"
+            "name": "HearParse-1.2.0-win-x64-Setup.exe",
+            "size": 225387907,
+            "sha256": "f6d7e110be07e24ed8245e093cb80489d53558c3b482d3d2254927f94649c9b4",
+            "url": "../release/HearParse-1.2.0-win-x64-Setup.exe"
           },
           {
             "kind": "portable",
-            "name": "HearParse-1.1.0-win-x64-portable.zip",
-            "size": 247981067,
-            "sha256": "50f69a238c3f2f63db834c3521f2678264ff5f9660a550a513dd28255df1bcfc",
-            "url": "../release/HearParse-1.1.0-win-x64-portable.zip"
+            "name": "HearParse-1.2.0-win-x64-portable.zip",
+            "size": 249860387,
+            "sha256": "d1c491be1bd8d7d3d62e919209ee740c8519e7caa17575b00b36384ae555d5cc",
+            "url": "../release/HearParse-1.2.0-win-x64-portable.zip"
           }
         ]
       },
       "mac": {
         "status": "planned",
         "label": "macOS",
-        "requirement": "Apple 芯片与 Intel · 规划中"
+        "requirement": "Apple 芯片与 Intel · v1.3 规划中"
       },
       "linux": {
         "status": "planned",

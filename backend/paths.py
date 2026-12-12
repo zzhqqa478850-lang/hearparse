@@ -21,7 +21,7 @@ from typing import Optional, Tuple
 
 APP_NAME = "HearParse"
 APP_DISPLAY_NAME = "听析"
-DEFAULT_VERSION = "1.1.0"
+DEFAULT_VERSION = "1.2.0"
 GITHUB_REPO = "zzhqqa478850-lang/hearparse"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -141,8 +141,12 @@ def get_bundled_models_dirs() -> tuple[Path, ...]:
     return tuple(candidates)
 
 
+def get_frontend_dir() -> Path:
+    return get_bundle_dir() / "frontend"
+
+
 def get_frontend_html() -> Path:
-    return get_bundle_dir() / "frontend" / "index.html"
+    return get_frontend_dir() / "index.html"
 
 
 def get_icons_dir() -> Path:

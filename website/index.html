@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>听析 HearParse — 开会的时候，需求自己落成文档</title>
-  <meta name="description" content="听析是一款本地离线的会议需求助手：实时旁听电脑上的语音会议（支持飞书、钉钉、腾讯会议、微信等），把双方发言转成文字，直连本机 AI CLI、兼容 OpenAI 的 API 或 Ollama 对照项目代码，即时找出待确认问题与代码冲突，最后整理成 PRD。语音识别在本地完成，音频默认不上传。" />
+  <title>听析 HearParse — 开会听需求，实时查代码</title>
+  <meta name="description" content="听析是免机器人、全离线的本地代码级会议副驾：实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式核对你的本地代码库，2–4 秒预警冲突与 P0 追问，会后在审定台一键拍板导出 PRD。语音识别在本地完成，音频默认不上传。" />
   <meta name="theme-color" content="#e6ebf2" />
-  <meta property="og:title" content="听析 HearParse — 开会的时候，需求自己落成文档" />
-  <meta property="og:description" content="本地离线的会议需求助手。支持飞书、钉钉、腾讯会议、微信等桌面端会议，实时转写并双引擎直连 AI 对照项目代码，一键导出 PRD。" />
+  <meta property="og:title" content="听析 HearParse — 开会听需求，实时查代码" />
+  <meta property="og:description" content="免机器人、全离线的本地代码级会议副驾。实时旁听语音会议并严格只读核对本地代码库，2–4 秒预警冲突与 P0 追问，会后审定台一键拍板导出 PRD。" />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="assets/shots/app-overview.webp" />
   <link rel="icon" href="assets/icons/favicon.ico" sizes="any" />
@@ -54,19 +54,19 @@
     <!-- ============ 首屏 ============ -->
     <section class="hero" id="top" aria-labelledby="heroTitle">
       <div class="wrap hero-copy">
-        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.1</span></p>
-        <h1 id="heroTitle">开会的时候，<br />需求自己落成文档。</h1>
+        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.2</span></p>
+        <h1 id="heroTitle">开会听需求，<br />实时查代码。</h1>
         <p class="hero-lead">
-          听析在你的电脑上实时旁听语音会议（飞书、钉钉、腾讯会议、微信等），把双方发言转成文字，直连常用 AI 助手或本地模型对照代码，整理追问、冲突与 PRD。
+          听析是免机器人、全离线的本地代码级会议副驾。实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式核对你的本地代码库——2–4 秒预警冲突与 P0 追问，会后在审定台一键拍板导出 PRD。
         </p>
         <div class="hero-cta">
-          <a class="pill pill-lg" href="#download" data-dl="primary" id="heroDownload">
+          <a class="pill pill-lg" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-Setup.exe" data-dl="primary" id="heroDownload">
             <span data-dl-label>下载 Windows 版</span>
           </a>
-          <a class="link-more" href="#how">看看它怎么工作<span aria-hidden="true"> ›</span></a>
+          <a class="link-more" href="#how">看它如何在会上抓冲突<span aria-hidden="true"> ›</span></a>
         </div>
         <p class="hero-meta" id="heroMeta">
-          <span data-rel="version-full">v1.1.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">213 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
+          <span data-rel="version-full">v1.2.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">215 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
         </p>
       </div>
 
@@ -80,7 +80,7 @@
           <img class="window-img" src="assets/shots/app-overview.webp" width="1440" height="900"
                alt="听析桌面端主界面：左侧是对话气泡形式的实时转写，中间是待向对方追问的问题，右侧是代码冲突预警和已明确的需求列表。" />
         </div>
-        <figcaption class="shot-note">界面截图，使用演示会议内容。</figcaption>
+        <figcaption class="shot-note">听析 HearParse v1.2 界面截图（脱敏演示数据）：左侧双路实时转写，中右栏快慢双通道代码冲突与追问，停录可一键切入宽屏 PRD 审定台。</figcaption>
       </figure>
     </section>
 
@@ -88,9 +88,9 @@
     <div class="dark-stage" id="darkStage">
     <section class="dark" id="privacy" aria-labelledby="privacyTitle">
       <div class="wrap">
-        <h2 id="privacyTitle">声音不出你的电脑。</h2>
+        <h2 id="privacyTitle">声音不出电脑，代码只读不改。</h2>
         <p class="dark-lead">
-          语音识别模型已经装在安装包里，断网也能转写。会议声音和你的麦克风分成两路，各自在本地识别，录音不落盘、不上传。
+          离线语音模型与端点检测已内置在安装包里，断网也能双路实时转写，原始录音不落盘、不上传。代码检索与本地 IDE 跳转均锁死在当前工作区内，业务源码全程零改动风险。
         </p>
       </div>
 
@@ -98,15 +98,15 @@
         <div class="scope-head" aria-hidden="true">
           <span class="ch ch-a"><i></i>CH-A 对方声音</span>
           <span class="ch ch-b"><i></i>CH-B 我的麦克风</span>
-          <span class="scope-tag">本地离线</span>
+          <span class="scope-tag">本地离线 · 代码只读</span>
         </div>
         <canvas id="scopeCanvas" class="scope-canvas" width="1200" height="260" aria-hidden="true"></canvas>
       </div>
 
       <dl class="facts wrap">
         <div><dt>226 MB</dt><dd>离线语音模型，安装即用</dd></div>
-        <div><dt>0</dt><dd>默认情况下上传的音频</dd></div>
-        <div><dt>约 2 秒</dt><dd>模型加载完成（测试机实测）</dd></div>
+        <div><dt>&lt; 1 秒</dt><dd>500+ 文件项目增量索引刷新</dd></div>
+        <div><dt>0</dt><dd>默认上传的音频与源码改动</dd></div>
       </dl>
     </section>
     </div>
@@ -114,7 +114,7 @@
     <!-- ============ 工作原理 ============ -->
     <section class="how" id="how" aria-labelledby="howTitle">
       <div class="wrap">
-        <h2 id="howTitle" class="sec-title">四步，从一场会到一份 PRD。</h2>
+        <h2 id="howTitle" class="sec-title">四步，从隐身旁听到审定交稿。</h2>
       </div>
 
       <div class="rail-sticky">
@@ -133,9 +133,9 @@
         <article class="step" id="step-1" data-step="1">
           <div class="step-copy">
             <p class="step-no">01</p>
-            <h3>同时听两路声音</h3>
-            <p>一路是会议里对方的声音（直接录电脑扬声器），一路是你自己的麦克风。不用装虚拟声卡，也不用把机器人拉进会议。</p>
-            <p class="step-aside">收听一会儿后，声纹面板会自动收进顶部的小胶囊（上蓝为对方、下绿为你），把屏幕让给会议内容；支持可选全局热键 <code>Ctrl+Alt+L</code> 一键启停，会中也可随时单独开关对方声音、麦克风与自动分析。</p>
+            <h3>免机器人，同时听两路声音</h3>
+            <p>直接内录电脑播放的对方声音与本地麦克风，无需虚拟声卡，也不往会议室拉机器人。</p>
+            <p class="step-aside">收听 6 秒后声纹面板自动收进顶部小胶囊（上蓝为对方、下绿为你）；支持全局热键 <code>Ctrl+Alt+L</code> 一键启停，会中随时单独开关通道与自动分析。</p>
           </div>
           <div class="step-media media-island">
             <img src="assets/shots/app-island-pill.webp" width="350" height="36" loading="lazy"
@@ -146,8 +146,8 @@
         <article class="step" id="step-2" data-step="2">
           <div class="step-copy">
             <p class="step-no">02</p>
-            <h3>说完一句，就出一句字</h3>
-            <p>内置 <code>Silero VAD</code> 双通道端点检测与 SenseVoice-Small 本地识别，长停顿不易切碎句子；还支持按项目配置热词表纠偏同音字与英文缩写。对话按聊天气泡排开：左边灰色是对方，右边蓝色是你，手动补充的内容放在中间。</p>
+            <h3>离线精准断句，自动学你的项目黑话</h3>
+            <p>内置 <code>Silero VAD</code> 双通道端点检测与 <code>SenseVoice-Small</code> 本地识别，长停顿不易切碎句子。工作区增量索引会自动提取项目表名、Model 与 API 路径词生成深度热词（支持单条屏蔽与自定义补充），专治研发术语与中英混说听错。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-transcript.webp" width="444" height="639" loading="lazy"
@@ -158,9 +158,9 @@
         <article class="step" id="step-3" data-step="3">
           <div class="step-copy">
             <p class="step-no">03</p>
-            <h3>对照你的代码，提前发现冲突</h3>
-            <p>一键后台托管本机已登录的 AI 编程助手 CLI（免填 API Key），或直连 DeepSeek 等兼容 OpenAI 的接口与本机 Ollama。它会边听会边读项目代码，列出要追问的问题，并标出和现有代码对不上的地方，比如「手机号在接口里是明文输出」。</p>
-            <p class="step-aside">切换工作区后会在内存静默缓存轻量 Repo Map，并在触发前过滤纯语气词与试麦寒暄以降低延迟；点击任意文件名标签可直接在应用内只读预览源码片段。分析过程对业务源码严格只读，听析只向 <code>.meeting-copilot/</code> 原子写入结果与 PRD。</p>
+            <h3>快慢双通道查库，当场抓冲突、一键跳 IDE</h3>
+            <p>托管本机已登录的 AI 编程 CLI（免 Key），或直连 DeepSeek 等接口与本地 Ollama。</p>
+            <p class="step-aside">API 模式下 2–4 秒先凭增量索引秒出初步预警卡片，后台异步深查补齐精确行号；点击源码标签可就地只读预览，或一键在 VS Code / Cursor / IDEA 中跳到对应行。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-conflicts.webp" width="418" height="295" loading="lazy"
@@ -171,8 +171,8 @@
         <article class="step" id="step-4" data-step="4">
           <div class="step-copy">
             <p class="step-no">04</p>
-            <h3>会开完，PRD 也写好了</h3>
-            <p>会上已经说定的需求会自动分成「归我」「他人」「待认领」，附带关联代码路径与原话 <code>#ID</code> 跳转；被推翻的方案单独沉淀在右栏默认折叠的「已否决方案」分组，点一下即可导出完整 Markdown PRD 到项目 <code>docs/</code> 目录，也支持一键归档与恢复回看。</p>
+            <h3>会后审定台拍板，PRD 所见即所得</h3>
+            <p>停录后一键进入宽屏两栏审定台：快捷修改需求归属（归我 / 他人 / 待认领）、把「待确认追问」一键转为「已明确需求」或「已否决方案」、行内编辑与单条复制发群。人工修改自带防覆盖保护，右侧实时渲染并一键导出 <code>PRD_draft.md</code> 到 <code>docs/</code>。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-reqs.webp" width="418" height="333" loading="lazy"
@@ -185,46 +185,46 @@
     <!-- ============ 功能 ============ -->
     <section class="features" id="features" aria-labelledby="featTitle">
       <div class="wrap">
-        <h2 id="featTitle" class="sec-title">为开会的人设计，<br />不打扰正在说话的人。</h2>
+        <h2 id="featTitle" class="sec-title">开会时不挡屏，<br />散会时直接交稿。</h2>
       </div>
 
       <div class="bento wrap-wide">
         <article class="tile tile-hero">
           <div class="tile-copy">
-            <h3>收听时自动收起，也支持窄屏贴边伴随。</h3>
-            <p>开始收听约 6 秒后，声纹面板会自动收进顶部胶囊；需要边看共享屏幕或 IDE 时，点顶栏图标即可切入贴右满高的单栏伴随模式并置顶窗口，出现新 P0 追问或高危冲突时对应 Tab 自动高亮提醒。</p>
+            <h3>收听自动收起，更支持贴边伴随。</h3>
+            <p>开始收听约 6 秒后，主示波器收进顶部灵动岛；边看共享屏幕或 IDE 时，一键切入贴右满高的 &lt;480px 窄屏伴随模式并置顶，新 P0 追问与高危冲突自动高亮；停录切入审定台时自动恢复宽屏并取消置顶。</p>
           </div>
           <img src="assets/shots/app-live-island.webp" width="1440" height="900" loading="lazy"
                alt="收听中的听析：声纹面板已收进顶部黑色胶囊，下方转写、追问、冲突三栏完整显示。" />
         </article>
 
         <article class="tile tile-agents">
-          <h3>双引擎一键直连 AI</h3>
-          <p>免切窗口复用本机 CLI（免 Key），或直连主流 API 与免费本地模型；也支持手动复制接入。</p>
+          <h3>双引擎一键直连 AI，不交二次订阅费</h3>
+          <p>免切窗口后台托管本机已登录 CLI（免 API Key），或直连主流 API（支持快慢双通道与可选快模型）及免费本地 Ollama；也保留手动复制接入。</p>
           <ul class="agent-list" aria-label="支持的 AI 引擎与助手">
             <li>Antigravity CLI</li><li>Claude Code</li><li>Codex</li><li>DeepSeek</li><li>Ollama</li><li>LM Studio</li>
           </ul>
         </article>
 
         <article class="tile tile-who">
-          <h3>分得清谁在说话</h3>
-          <p>设置好姓名和岗位后，你的发言会自动标成「姓名(我)」，需求也会分好归属。</p>
+          <h3>会后审定台拍板，单条结论一键发群</h3>
+          <p>停录即审：卡片内直接改归属人、追问转需求/转否决、行内编辑不丢失，右上角一键复制飞书/钉钉群清爽格式。</p>
           <div class="who-demo" aria-hidden="true">
             <span class="b b-other">退款单也要一起导出。</span>
-            <span class="b b-me">好，我来出异步导出接口。</span>
+            <span class="b b-me">已标红 schema.sql:12 冲突，确认后我出异步导出接口。</span>
           </div>
         </article>
 
         <article class="tile tile-workflow">
           <h3>全局热键与历史归档</h3>
-          <p>按需开启应急热键，不切回窗口也能一键启停收听；旧会议随时归档、恢复或开新会。</p>
+          <p>按需开启应急热键，不切回窗口也能一键启停；旧会议随时归档、恢复或清空开新会。</p>
           <div class="hotkey-demo" aria-hidden="true">
             <div class="hotkey-keys">
               <kbd>Ctrl</kbd><i>+</i><kbd>Alt</kbd><i>+</i><kbd>L</kbd>
             </div>
             <ul class="hotkey-meta">
               <li><span>双路通道</span><b>会中独立开关</b></li>
-              <li><span>自动分析</span><b>停顿即时触发</b></li>
+              <li><span>快慢双通道</span><b>停顿即时预警</b></li>
               <li><span>归档 / 新会</span><b>随时保存恢复</b></li>
             </ul>
           </div>
@@ -232,8 +232,8 @@
 
         <article class="tile tile-ai-panel">
           <div class="tile-copy">
-            <h3>免切窗口，<br />只读查代码。</h3>
-            <p>在听析内直接扫描并托管本机 CLI，自动续接上下文；借助内存 Repo Map 快速定位文件，点击卡片文件名标签即可就地弹出只读源码抽屉（支持行号高亮与敏感文件屏蔽），业务源码零改动。</p>
+            <h3>点开即看源码，<br />一键跳进本地 IDE。</h3>
+            <p>所有卡片源码标签均支持「应用内只读预览」与「在本地 IDE 中打开并定位行号」双动作，兼容 VS Code、Cursor、Windsurf、IDEA、PyCharm 与自定义命令，后端路径沙箱严防越界。</p>
           </div>
           <img src="assets/shots/app-ai-connect.webp" width="720" height="732" loading="lazy"
                alt="接入 AI 助手弹窗：支持本机 CLI 免 Key 后台托管、直连 API 与 Ollama 以及手动复制三种模式，并显示只读核对工作区代码说明。" />
@@ -241,8 +241,8 @@
 
         <article class="tile tile-offline">
           <div class="tile-copy">
-            <h3>模型已内置，<br />断网也能用。</h3>
-            <p>默认内置 SenseVoice-Small 与 Silero VAD（缺失时自动回退能量门限），断网即用。支持按工作区保存热词术语表（仅存本机配置），需要更高精度时还可按需下载 FireRed 模型。</p>
+            <h3>亚秒级增量索引，<br />越用越懂你的仓库。</h3>
+            <p>内置 SenseVoice-Small 与 Silero VAD 断网即用；持久化增量索引支持 5 大主流研发栈符号与表结构提取，自动生成项目深度热词并支持单条屏蔽，仅存本机配置。</p>
           </div>
           <img src="assets/shots/app-settings.webp" width="640" height="686" loading="lazy"
                alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线。" />
@@ -250,7 +250,7 @@
 
         <article class="tile tile-fact">
           <p class="fact-big">免费</p>
-          <p>核心代码基于 AGPL-3.0 开源，个人与团队免费下载，无需注册或订阅。</p>
+          <p>核心代码基于 AGPL-3.0 开源（含 61 项自动化单测），个人与团队免费下载，无需注册、无时长限制。</p>
         </article>
       </div>
     </section>
@@ -260,7 +260,7 @@
       <div class="wrap">
         <h2 id="dlTitle" class="sec-title">下载听析</h2>
         <p class="dl-sub">
-          <span data-rel="version-full">v1.1.0</span> · <span data-rel="date">2026-12-10</span> 发布
+          <span data-rel="version-full">v1.2.0</span> · <span data-rel="date">2026-12-12</span> 发布
           <a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明 ›</a>
         </p>
         <p class="os-hint" id="osHint" hidden></p>
@@ -277,23 +277,23 @@
           <p class="dl-req" data-dl-req>Windows 10 1809+ / Windows 11 · x64</p>
 
           <div class="dl-actions">
-            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.1.0-win-x64-Setup.exe" download="HearParse-1.1.0-win-x64-Setup.exe">
-              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 213 MB</span>
+            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.2.0-win-x64-Setup.exe" download="HearParse-1.2.0-win-x64-Setup.exe">
+              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 215 MB</span>
             </a>
-            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.1.0-win-x64-portable.zip" download="HearParse-1.1.0-win-x64-portable.zip">
-              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 236 MB</span>
+            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.2.0-win-x64-portable.zip" download="HearParse-1.2.0-win-x64-portable.zip">
+              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 238 MB</span>
             </a>
           </div>
 
           <div class="hash-list" aria-label="SHA-256 校验值">
             <div class="hash" data-hash="setup">
               <span class="hash-name">安装版 SHA-256</span>
-              <code class="hash-val" data-hash-val>0dce4d52267abc44a6222d0ac6456bc19344347b8c0445882dcd9ae72fe29d80</code>
+              <code class="hash-val" data-hash-val>f6d7e110be07e24ed8245e093cb80489d53558c3b482d3d2254927f94649c9b4</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
             <div class="hash" data-hash="portable">
               <span class="hash-name">便携版 SHA-256</span>
-              <code class="hash-val" data-hash-val>50f69a238c3f2f63db834c3521f2678264ff5f9660a550a513dd28255df1bcfc</code>
+              <code class="hash-val" data-hash-val>d1c491be1bd8d7d3d62e919209ee740c8519e7caa17575b00b36384ae555d5cc</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
           </div>
@@ -306,8 +306,8 @@
             <h3>macOS</h3>
             <span class="dl-badge" data-dl-status>即将推出</span>
           </header>
-          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · 规划中</p>
-          <p class="dl-soon">macOS 版需要换成系统自带的录音方式，正在规划中。可以先在 GitHub 发布页关注（Watch），上线时会收到通知。</p>
+          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · v1.3 规划中</p>
+          <p class="dl-soon">macOS 原生内录（ScreenCaptureKit）正在 v1.3 路线图中推进，欢迎在 GitHub 仓库点击 Watch 订阅新版本发布通知。</p>
         </article>
 
         <!-- Linux -->
@@ -318,7 +318,7 @@
             <span class="dl-badge" data-dl-status>即将推出</span>
           </header>
           <p class="dl-req" data-dl-req>x64 · AppImage / deb · 规划中</p>
-          <p class="dl-soon">Linux 版计划以 AppImage 和 deb 两种格式提供，正在规划中。</p>
+          <p class="dl-soon">Linux 版计划支持 PipeWire / PulseAudio 内录并以 AppImage 和 deb 格式分发，正在规划中。</p>
         </article>
       </div>
 
@@ -333,7 +333,7 @@
             </ol>
             <p>想确认文件没有被改动过，可以在下载目录打开 PowerShell，运行下面这行命令，把结果和上面的 SHA-256 对比：</p>
             <div class="cmd">
-              <code id="hashCmd">Get-FileHash .\HearParse-1.1.0-win-x64-Setup.exe -Algorithm SHA256</code>
+              <code id="hashCmd">Get-FileHash .\HearParse-1.2.0-win-x64-Setup.exe -Algorithm SHA256</code>
               <button class="copy" type="button" data-copy-target="hashCmd">复制</button>
             </div>
           </div>
@@ -359,31 +359,31 @@
           <h2 class="sec-title sec-title-sm" id="faqTitle">常见问题</h2>
           <details>
             <summary>需要联网吗？</summary>
-            <p>不需要。语音识别模型已经装在安装包里，断网也能收听和转写。只有你主动下载额外的模型时才会联网。</p>
+            <p>不需要。语音识别与端点检测模型已内置在安装包里，断网也能完成双路收听、转写与增量索引；搭配本机 Ollama / LM Studio 更可实现全链路断网查代码与出 PRD。只有主动下载额外模型或使用云端 AI 接口时才需要联网。</p>
           </details>
           <details>
-            <summary>会议内容会被上传吗？</summary>
-            <p>默认不会。语音识别在你的电脑上离线完成，原始录音不保存成文件，转写文本、项目源码、姓名与 API Key 均留在本地。设置里有一个可选的 Gemini 云端识别，只有你自己填写密钥并主动切换过去，才会把音频发给云端。</p>
+            <summary>会议内容和项目代码会被上传吗？</summary>
+            <p>默认不会。语音识别在本地离线完成，原始录音不落盘；增量索引、热词与审定结果均保存在本机。代码检索与一键跳 IDE 均受限于只读路径沙箱，绝不修改业务源码。分析请求仅发送至你自己配置的本机 CLI、自填 API 或本地模型。</p>
           </details>
           <details>
-            <summary>需求分析是在哪里完成的？</summary>
-            <p>提供三种方式任选：后台托管本机 AI CLI（Antigravity、Claude Code、Codex、Gemini，复用已有登录免 API Key）、直连兼容 OpenAI 的接口（DeepSeek、通义千问、智谱、硅基流动等）或本机免费 Ollama / LM Studio，以及手动复制指令接入桌面端助手。数据是否联网取决于你选用的模型或助手。</p>
+            <summary>为什么 v1.2 分析出卡片更快了？</summary>
+            <p>v1.2 引入了持久化增量代码索引与「快慢双通道」机制：API 模式下先在 2–4 秒内凭增量索引给出初步预警卡片，后台再异步深查源码补齐精确行号并无感刷新原卡片（支持在 AI 高级设置中指定轻量快模型）；本机 CLI 模式则直走单段深度核查。</p>
+          </details>
+          <details>
+            <summary>散会后能修改 AI 整理错的需求或归属人吗？</summary>
+            <p>可以。点击「停止收听」即可一键进入会后交互式 PRD 审定台，支持修改归属人、把追问转为已定需求或已否决方案、行内编辑与删除，右侧实时更新 <code>PRD_draft.md</code>，且你手动改过或删掉的内容不会再被后续 AI 覆盖或复活。</p>
           </details>
           <details>
             <summary>会有任何联网统计吗？</summary>
-            <p>启动时会异步查询一次 GitHub Releases 公开接口以提示是否有新正式版本（断网或超时静默跳过，不发送任何个人或项目信息）。匿名统计在未配置端点或断网时完全零联网；若启用端点，仅每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key；你可在「设置 → AI 与偏好」查看完整 JSON 示例、一键关闭或重置匿名 ID。</p>
+            <p>启动时会异步查询一次 GitHub Releases 公开接口以提示是否有新正式版本（断网或超时静默跳过，不发送任何个人或项目信息）。匿名统计在未配置端点或断网时完全零联网；若启用端点，仅每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key，可在设置中查看示例并一键关闭。</p>
           </details>
           <details>
-            <summary>支持哪些会议或语音软件？</summary>
-            <p>飞书、钉钉、腾讯会议、微信 / 企业微信电脑端语音、Zoom、Teams 等都可以。听析直接采集电脑播放的系统音频与本地麦克风，不依赖会议软件插件或机器人，只要在电脑端出声即可使用（当前主要在飞书会议上做过充分实测）。</p>
+            <summary>支持哪些会议软件与本地 IDE？</summary>
+            <p>会议软件支持飞书、钉钉、腾讯会议、微信 / 企业微信电脑端语音、Zoom、Teams 等所有电脑出声应用（当前主要在飞书会议上做过充分实测）；源码一键跳转原生支持 VS Code、Cursor、Windsurf、IntelliJ IDEA、PyCharm 及自定义命令模板。</p>
           </details>
           <details>
-            <summary>需要安装 Python 吗？</summary>
-            <p>不需要。安装包里已经带好全部运行环境，手动接入桌面端助手用的也是随附的 <code>hearparse-wait.exe</code>。</p>
-          </details>
-          <details>
-            <summary>收费吗？</summary>
-            <p>当前版本免费使用，无需注册账号，也没有转写时长限制。社区版核心源码基于 AGPL-3.0 开源；如需闭源商业授权或定制，可通过页脚邮箱联系。</p>
+            <summary>收费吗？需要安装 Python 吗？</summary>
+            <p>软件本身免费、无需注册账号、无转写时长限制，安装包已内置全部运行环境（无需安装 Python）。社区版核心源码基于 AGPL-3.0 开源；如需闭源商业授权或定制，可通过页脚邮箱联系。</p>
           </details>
         </div>
       </div>
@@ -403,7 +403,7 @@
               </span>
             </a>
             <span class="foot-divider" aria-hidden="true"></span>
-            <p class="foot-motto">开会的时候，<br />需求自己落成文档。</p>
+            <p class="foot-motto">开会听需求，<br />实时查代码。</p>
           </div>
 
           <div class="foot-socials" aria-label="联系与社交入口">

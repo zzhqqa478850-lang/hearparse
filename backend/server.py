@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import queue
 import sys
@@ -13,13 +14,21 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+# Guard against corrupted Windows registry MIME mappings (e.g. .js -> text/plain)
+# that cause Edge WebView2 to reject native ES Modules and render a blank screen.
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
 
 from backend.ai_runner import ManagedAIRunner
 from backend.antigravity_bridge import AntigravityBridge
 from backend.asr_engine import ASREngine, ensure_silero_vad_model, find_silero_vad_model, list_bundled_models
 from backend.audio_capture import AudioCaptureManager, SpeechSegment
 from backend.extensions import load_optional_extensions
+from backend.ide_launcher import detect_installed_ides, open_file_in_ide
 from backend.telemetry import TelemetryClient
 from backend.paths import (
     APP_DISPLAY_NAME,
@@ -28,6 +37,7 @@ from backend.paths import (
     GITHUB_RELEASES_URL,
     GITHUB_REPO,
     get_bundle_dir,
+    get_frontend_dir,
     get_frontend_html,
     get_icon_ico,
     get_platform_key,
@@ -45,8 +55,24 @@ logging.basicConfig(
 logger = logging.getLogger("hearparse")
 
 APP_ROOT = get_bundle_dir()
+FRONTEND_DIR = get_frontend_dir()
 FRONTEND_HTML = get_frontend_html()
 APP_ICON_ICO = get_icon_ico()
+
+
+class _NoCacheStaticFiles(StaticFiles):
+    """Serves split frontend CSS/JS assets with strict MIME types and no-cache headers."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            lower = path.lower()
+            if lower.endswith((".js", ".mjs")):
+                response.headers["Content-Type"] = "application/javascript; charset=utf-8"
+            elif lower.endswith(".css"):
+                response.headers["Content-Type"] = "text/css; charset=utf-8"
+        return response
 
 _custom_folder_picker: Optional[Callable[[str], str]] = None
 _desktop_activate_token: str = ""
@@ -408,6 +434,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="听析 HearParse - 实时会议需求助手", lifespan=lifespan)
 
+if (FRONTEND_DIR / "css").is_dir():
+    app.mount("/css", _NoCacheStaticFiles(directory=str(FRONTEND_DIR / "css")), name="frontend-css")
+if (FRONTEND_DIR / "js").is_dir():
+    app.mount("/js", _NoCacheStaticFiles(directory=str(FRONTEND_DIR / "js")), name="frontend-js")
+
 
 class WorkspaceSelectReq(BaseModel):
     path: str
@@ -449,7 +480,11 @@ class SettingsReq(BaseModel):
     ai_api_key: Optional[str] = None
     clear_api_key: Optional[bool] = None
     ai_api_model: Optional[str] = None
+    ai_api_fast_model: Optional[str] = None
     ai_api_enable_tools: Optional[bool] = None
+    ai_dual_pass_enabled: Optional[bool] = None
+    preferred_ide: Optional[str] = None
+    custom_ide_cmd: Optional[str] = None
     quick_hotkey: Optional[str] = None
     prompt_on_stop: Optional[bool] = None
     telemetry_enabled: Optional[bool] = None
@@ -457,7 +492,10 @@ class SettingsReq(BaseModel):
 
 
 class HotwordsUpdateReq(BaseModel):
-    hotwords: Any = ""
+    hotwords: Optional[Any] = None
+    muted: Optional[Any] = None
+    mute_term: Optional[str] = None
+    unmute_term: Optional[str] = None
 
 
 class UpdateDismissReq(BaseModel):
@@ -486,7 +524,11 @@ class AIConfigReq(BaseModel):
     ai_api_key: Optional[str] = None
     clear_api_key: Optional[bool] = None
     ai_api_model: Optional[str] = None
+    ai_api_fast_model: Optional[str] = None
     ai_api_enable_tools: Optional[bool] = None
+    ai_dual_pass_enabled: Optional[bool] = None
+    preferred_ide: Optional[str] = None
+    custom_ide_cmd: Optional[str] = None
     quick_hotkey: Optional[str] = None
     connect_now: bool = False
     connect_mode: Optional[str] = None
@@ -509,6 +551,47 @@ class APITestReq(BaseModel):
 class QuickToggleReq(BaseModel):
     source: str = "ui"
     disconnect_ai_on_stop: bool = False
+
+
+class AnalysisItemPatchReq(BaseModel):
+    deleted: Optional[bool] = None
+    action: Optional[str] = None
+    summary: Optional[str] = None
+    question: Optional[str] = None
+    reason: Optional[str] = None
+    priority: Optional[str] = None
+    resolved: Optional[bool] = None
+    title: Optional[str] = None
+    detail: Optional[str] = None
+    severity: Optional[str] = None
+    file: Optional[str] = None
+    module: Optional[str] = None
+    owner_type: Optional[str] = None
+    owner: Optional[str] = None
+    owner_reason: Optional[str] = None
+    content: Optional[str] = None
+    proposal: Optional[str] = None
+    related_files: Optional[Any] = None
+    line_start: Optional[int] = None
+    line_end: Optional[int] = None
+
+
+class QuestionConvertReq(BaseModel):
+    target: str  # "requirement" | "rejected"
+    content: Optional[str] = None
+    module: Optional[str] = None
+    owner_type: Optional[str] = None
+    owner: Optional[str] = None
+    owner_reason: Optional[str] = None
+    proposal: Optional[str] = None
+    reason: Optional[str] = None
+    related_files: Optional[Any] = None
+
+
+class OpenInIdeReq(BaseModel):
+    path: str
+    line: Optional[int] = None
+    column: Optional[int] = None
 
 
 @app.get("/")
@@ -631,6 +714,7 @@ async def get_state():
     state["bridge"] = bridge.get_capabilities()
     state["ai_runner"] = ai_runner.get_status()
     state["hotkey"] = get_hotkey_status()
+    state["installed_ides"] = await asyncio.to_thread(detect_installed_ides)
     state["telemetry"] = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
     state["app"] = {
         "name": APP_NAME,
@@ -710,16 +794,49 @@ async def browse_workspace():
 @app.get("/api/workspace/hotwords")
 async def get_workspace_hotwords():
     if not workspace_mgr.current_workspace:
-        return {"workspace": "", "manual": [], "manual_text": "", "candidates": [], "effective": []}
+        return {
+            "workspace": "",
+            "auto": [],
+            "muted": [],
+            "manual": [],
+            "manual_text": "",
+            "candidates": [],
+            "effective": [],
+        }
     return await asyncio.to_thread(workspace_mgr.get_workspace_hotwords, allow_sync_scan=True)
 
 
 @app.post("/api/workspace/hotwords")
 async def update_workspace_hotwords(req: HotwordsUpdateReq):
     try:
-        hw = await asyncio.to_thread(workspace_mgr.set_workspace_hotwords, req.hotwords)
+        hw = await asyncio.to_thread(
+            workspace_mgr.set_workspace_hotwords,
+            req.hotwords,
+            muted=req.muted,
+            mute_term=req.mute_term,
+            unmute_term=req.unmute_term,
+        )
         await broadcast({"type": "hotwords_updated", "hotwords": hw})
         return hw
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/index/status")
+async def get_index_status(sync: bool = False):
+    if not workspace_mgr.current_workspace:
+        return workspace_mgr.get_index_status(allow_sync=False)
+    if sync:
+        return await asyncio.to_thread(workspace_mgr.get_index_status, allow_sync=True)
+    return workspace_mgr.get_index_status(allow_sync=False)
+
+
+@app.post("/api/index/rebuild")
+async def rebuild_workspace_index():
+    try:
+        index_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index, force_rebuild=True)
+        await broadcast({"type": "repo_map_updated", "repo_map": index_meta, "index": index_meta, "hotwords": hw})
+        return {"ok": True, "index": index_meta, "repo_map": index_meta, "hotwords": hw}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -727,16 +844,7 @@ async def update_workspace_hotwords(req: HotwordsUpdateReq):
 @app.get("/api/workspace/repo-map")
 async def get_workspace_repo_map(include_text: bool = False):
     if not workspace_mgr.current_workspace:
-        info: Dict[str, Any] = {
-            "workspace": "",
-            "ready": False,
-            "tree_count": 0,
-            "key_file_count": 0,
-            "truncated": False,
-            "chars": 0,
-            "generated_at": "",
-            "elapsed_ms": 0,
-        }
+        info: Dict[str, Any] = workspace_mgr.get_index_status(allow_sync=False)
         if include_text:
             info["text"] = ""
         return info
@@ -748,11 +856,39 @@ async def get_workspace_repo_map(include_text: bool = False):
 @app.post("/api/workspace/repo-map/refresh")
 async def refresh_workspace_repo_map():
     try:
-        repo_map_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index)
-        await broadcast({"type": "repo_map_updated", "repo_map": repo_map_meta, "hotwords": hw})
-        return {"ok": True, "repo_map": repo_map_meta, "hotwords": hw}
+        repo_map_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index, force_rebuild=True)
+        await broadcast({"type": "repo_map_updated", "repo_map": repo_map_meta, "index": repo_map_meta, "hotwords": hw})
+        return {"ok": True, "repo_map": repo_map_meta, "index": repo_map_meta, "hotwords": hw}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/workspace/open-in-ide")
+async def open_workspace_file_in_ide(req: OpenInIdeReq):
+    ws = workspace_mgr.current_workspace
+    if not ws:
+        raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
+    preferred_ide = str(workspace_mgr.config.get("preferred_ide", "vscode") or "vscode")
+    custom_ide_cmd = str(workspace_mgr.config.get("custom_ide_cmd", "") or "")
+    try:
+        res = await asyncio.to_thread(
+            open_file_in_ide,
+            ws,
+            req.path,
+            line=req.line,
+            column=req.column,
+            preferred_ide=preferred_ide,
+            custom_ide_cmd=custom_ide_cmd,
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"启动本地编辑器失败: {exc}")
 
 
 @app.get("/api/workspace/file")
@@ -919,6 +1055,7 @@ async def update_audio_channels(req: AudioChannelsReq):
 async def stop_audio():
     st = audio_mgr.stop()
     _drain_segment_queue()
+    await ai_runner.on_recording_stopped()
     await broadcast({"type": "audio_status", "audio": st})
     return {"audio": st}
 
@@ -930,6 +1067,8 @@ async def _do_quick_toggle_meeting(source: str = "hotkey", disconnect_ai_on_stop
         _drain_segment_queue()
         if disconnect_ai_on_stop:
             await ai_runner.disconnect()
+        else:
+            await ai_runner.on_recording_stopped()
         await broadcast({"type": "audio_status", "audio": st})
         msg = "已停止会议收听"
         await broadcast({"type": "quick_meeting_event", "action": "stopped", "source": source, "message": msg})
@@ -1217,12 +1356,70 @@ async def stop_antigravity_listener():
     return {"ok": True, "agent_status": workspace_mgr.get_agent_status(), "ai_runner": ai_runner.get_status()}
 
 
+def _sync_watcher_mtimes() -> None:
+    global _last_watcher_analysis_mtime, _last_watcher_prd_mtime
+    cdir = workspace_mgr.copilot_dir
+    if not cdir or not cdir.exists():
+        return
+    af = cdir / "analysis.json"
+    pf = cdir / "PRD_draft.md"
+    if af.exists():
+        _last_watcher_analysis_mtime = af.stat().st_mtime
+    if pf.exists():
+        _last_watcher_prd_mtime = pf.stat().st_mtime
+
+
 @app.post("/api/questions/{qid}/toggle")
 async def toggle_question(qid: str):
     try:
         analysis = workspace_mgr.toggle_question_resolved(qid)
-        await broadcast({"type": "analysis_updated", "analysis": analysis})
-        return {"analysis": analysis}
+        prd_md = workspace_mgr.get_prd_markdown()
+        _sync_watcher_mtimes()
+        await broadcast({"type": "analysis_updated", "source": "user_edit", "analysis": analysis})
+        await broadcast({"type": "prd_updated", "prd_markdown": prd_md})
+        return {"analysis": analysis, "prd_markdown": prd_md}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.patch("/api/analysis/items/{category}/{item_id}")
+async def patch_analysis_item(category: str, item_id: str, req: AnalysisItemPatchReq):
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        analysis, prd_md = workspace_mgr.update_analysis_item(category, item_id, updates)
+        _sync_watcher_mtimes()
+        await broadcast({
+            "type": "analysis_updated",
+            "source": "user_edit",
+            "edited_category": category,
+            "edited_item_id": item_id,
+            "analysis": analysis,
+        })
+        await broadcast({"type": "prd_updated", "prd_markdown": prd_md})
+        return {"ok": True, "analysis": analysis, "prd_markdown": prd_md}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/analysis/questions/{qid}/convert")
+async def convert_analysis_question(qid: str, req: QuestionConvertReq):
+    payload = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        created_id, analysis, prd_md = workspace_mgr.convert_question(qid, payload)
+        _sync_watcher_mtimes()
+        await broadcast({
+            "type": "analysis_updated",
+            "source": "user_edit",
+            "converted_qid": qid,
+            "created_id": created_id,
+            "analysis": analysis,
+        })
+        await broadcast({"type": "prd_updated", "prd_markdown": prd_md})
+        return {"ok": True, "created_id": created_id, "analysis": analysis, "prd_markdown": prd_md}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

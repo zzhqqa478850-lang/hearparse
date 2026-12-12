@@ -141,6 +141,10 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "reason": {"type": "string"},
                     "related_files": {"type": "array", "items": {"type": "string"}},
                     "resolved": {"type": "boolean"},
+                    "confidence_stage": {"type": "string", "enum": ["fast", "verified"]},
+                    "line_start": {"type": ["integer", "null"]},
+                    "line_end": {"type": ["integer", "null"]},
+                    "edited_by_user": {"type": "boolean"},
                 },
             },
         },
@@ -156,6 +160,10 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "title": {"type": "string"},
                     "detail": {"type": "string"},
                     "file": {"type": "string"},
+                    "confidence_stage": {"type": "string", "enum": ["fast", "verified"]},
+                    "line_start": {"type": ["integer", "null"]},
+                    "line_end": {"type": ["integer", "null"]},
+                    "edited_by_user": {"type": "boolean"},
                 },
             },
         },
@@ -183,6 +191,10 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "content": {"type": "string"},
                     "related_files": {"type": "array", "items": {"type": "string"}},
                     "source_entry_ids": {"type": "array", "items": {"type": "integer"}},
+                    "confidence_stage": {"type": "string", "enum": ["fast", "verified"]},
+                    "line_start": {"type": ["integer", "null"]},
+                    "line_end": {"type": ["integer", "null"]},
+                    "edited_by_user": {"type": "boolean"},
                 },
             },
         },
@@ -197,6 +209,8 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "proposal": {"type": "string"},
                     "reason": {"type": "string"},
                     "source_entry_ids": {"type": "array", "items": {"type": "integer"}},
+                    "confidence_stage": {"type": "string", "enum": ["fast", "verified"]},
+                    "edited_by_user": {"type": "boolean"},
                 },
             },
         },
@@ -1267,25 +1281,183 @@ def parse_analysis_payload(raw_text: str) -> Tuple[Optional[Dict[str, Any]], str
     return None, session_id
 
 
+_FP_STRIP_RE = re.compile(r"[\s，。！？、,.!?;；:：~～…·—\-_（）()\[\]【】\"'“”‘’「」『』《》<>`]+")
+
+
+def _normalize_match_text(text: str) -> str:
+    return _FP_STRIP_RE.sub("", str(text or "").strip()).lower()
+
+
+def item_fingerprint(category: str, item: Dict[str, Any]) -> str:
+    """Stable normalized fingerprint used to prevent deleted/converted items from resurrecting."""
+    cat = str(category or "").strip().lower()
+    if cat in ("question", "open_questions"):
+        key_txt = str(item.get("question") or "")
+        cat = "question"
+    elif cat in ("conflict", "code_conflicts"):
+        key_txt = str(item.get("title") or item.get("detail") or "")
+        cat = "conflict"
+    elif cat in ("requirement", "confirmed_requirements"):
+        key_txt = str(item.get("content") or "")
+        cat = "requirement"
+    elif cat in ("rejected", "rejected_decisions"):
+        key_txt = str(item.get("proposal") or item.get("reason") or "")
+        cat = "rejected"
+    else:
+        key_txt = str(item.get("title") or item.get("content") or item.get("question") or "")
+    norm = _normalize_match_text(key_txt)
+    return f"{cat}:{norm}" if norm else ""
+
+
+def _text_similarity(a: str, b: str) -> float:
+    """Character-bigram Dice coefficient (works well for both Chinese and English fallback matching)."""
+    na = _normalize_match_text(a)
+    nb = _normalize_match_text(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    if len(na) >= 4 and len(nb) >= 4 and (na in nb or nb in na):
+        return 0.85
+    if len(na) < 2 or len(nb) < 2:
+        return 0.0
+    ba = {na[i : i + 2] for i in range(len(na) - 1)}
+    bb = {nb[i : i + 2] for i in range(len(nb) - 1)}
+    inter = len(ba & bb)
+    return (2.0 * inter) / float(len(ba) + len(bb))
+
+
+def _coerce_positive_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        n = int(val)
+        return n if n > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_line_bounds(
+    item: Dict[str, Any],
+    primary_file: str = "",
+) -> Tuple[Optional[int], Optional[int]]:
+    ls = _coerce_positive_int(item.get("line_start"))
+    le = _coerce_positive_int(item.get("line_end"))
+    if ls is None and primary_file:
+        _, ref_s, ref_e = parse_file_reference(primary_file)
+        ls = ref_s
+        if le is None:
+            le = ref_e
+    if ls is not None and (le is None or le < ls):
+        le = ls
+    return ls, le
+
+
+def _attach_line_hint(file_str: str, line_start: Optional[int], line_end: Optional[int]) -> str:
+    cleaned = str(file_str or "").strip().strip("`")
+    if not cleaned or line_start is None:
+        return cleaned
+    base, existing_s, _ = parse_file_reference(cleaned)
+    if existing_s is not None:
+        return cleaned
+    if line_end is not None and line_end > line_start:
+        return f"{base}:{line_start}-{line_end}"
+    return f"{base}:{line_start}"
+
+
+def _find_prev_match(
+    item_id: str,
+    primary_text: str,
+    prev_list: List[Dict[str, Any]],
+    text_getter: Any,
+    used_prev_indices: set[int],
+) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+    """Matches candidate item against existing items: exact ID first, then text similarity fallback."""
+    if item_id:
+        for idx, prev_it in enumerate(prev_list):
+            if idx in used_prev_indices:
+                continue
+            if str(prev_it.get("id") or "").strip() == item_id:
+                return idx, prev_it
+    best_idx: Optional[int] = None
+    best_score = 0.0
+    for idx, prev_it in enumerate(prev_list):
+        if idx in used_prev_indices:
+            continue
+        score = _text_similarity(primary_text, str(text_getter(prev_it) or ""))
+        if score >= 0.58 and score > best_score:
+            best_score = score
+            best_idx = idx
+    if best_idx is not None:
+        return best_idx, prev_list[best_idx]
+    return None, None
+
+
+def settle_analysis_fast_cards(existing: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], bool]:
+    """Finalizes any lingering `confidence_stage == 'fast'` cards so UI never sticks in fast-check state."""
+    if not isinstance(existing, dict):
+        return {}, False
+    updated = json.loads(json.dumps(existing, ensure_ascii=False))
+    changed = False
+    for key in ("open_questions", "code_conflicts", "confirmed_requirements", "rejected_decisions"):
+        items = updated.get(key)
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            if isinstance(it, dict) and it.get("confidence_stage") == "fast":
+                it["confidence_stage"] = "verified"
+                it.pop("fast_turn_id", None)
+                changed = True
+    if updated.get("analysis_stage") == "fast":
+        updated["analysis_stage"] = "verified"
+        changed = True
+    if changed:
+        updated["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return updated, changed
+
+
 def normalize_and_merge_analysis(
     candidate: Dict[str, Any],
     existing: Optional[Dict[str, Any]],
     latest_entry_id: int,
     my_profile: Optional[Dict[str, Any]] = None,
+    *,
+    stage: str = "verified",
+    turn_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Normalizes schema fields and preserves user-checked `resolved: true` flags."""
+    """Normalizes schema fields, merges Fast/Slow stages safely, and protects user edits & deletions.
+
+    Invariants:
+    - Items with `edited_by_user == True` are never overwritten or deleted by AI turns.
+    - Items matching `deleted_fingerprints` are dropped (prevents resurrection after review deletion).
+    - `open_questions` with `resolved == True` preserve their resolved status (and `converted_to`).
+    - When `stage == "fast"`, existing `"verified"` items are preserved and never downgraded to `"fast"`.
+    - When `stage == "verified"`, matches existing `"fast"` items by ID first (similarity fallback) and
+      upgrades them cleanly with exact `line_start` / `line_end`.
+    """
+    is_fast = str(stage or "verified").strip().lower() == "fast"
+    stage_label = "fast" if is_fast else "verified"
     prev = existing if isinstance(existing, dict) else {}
-    resolved_ids = set()
-    resolved_texts = set()
-    for pq in prev.get("open_questions") or []:
-        if isinstance(pq, dict) and pq.get("resolved"):
-            if pq.get("id"):
-                resolved_ids.add(str(pq["id"]).strip())
-            if pq.get("question"):
-                resolved_texts.add(str(pq["question"]).strip())
+
+    deleted_fps_list: List[str] = [
+        str(fp).strip()
+        for fp in (prev.get("deleted_fingerprints") or [])
+        if str(fp).strip()
+    ][-200:]
+    deleted_fps = set(deleted_fps_list)
+
+    def _is_deleted(cat: str, item: Dict[str, Any]) -> bool:
+        fp = item_fingerprint(cat, item)
+        return bool(fp and fp in deleted_fps)
+
+    # ── 1. Open Questions ───────────────────────────────────────────────────
+    prev_qs = [q for q in (prev.get("open_questions") or []) if isinstance(q, dict)]
+    resolved_ids = {str(q["id"]).strip() for q in prev_qs if q.get("resolved") and q.get("id")}
+    resolved_texts = {str(q["question"]).strip() for q in prev_qs if q.get("resolved") and q.get("question")}
 
     raw_qs = candidate.get("open_questions")
     norm_qs: List[Dict[str, Any]] = []
+    used_prev_q: set[int] = set()
     if isinstance(raw_qs, list):
         for idx, q in enumerate(raw_qs, 1):
             if not isinstance(q, dict):
@@ -1294,29 +1466,73 @@ def normalize_and_merge_analysis(
             if not q_text:
                 continue
             qid = str(q.get("id") or f"q{idx}").strip() or f"q{idx}"
+            if _is_deleted("question", {"question": q_text}):
+                continue
+            p_idx, p_match = _find_prev_match(qid, q_text, prev_qs, lambda x: x.get("question"), used_prev_q)
+            if p_idx is not None:
+                used_prev_q.add(p_idx)
+            # Never overwrite user-edited items
+            if p_match is not None and p_match.get("edited_by_user"):
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("edited_by_user", True)
+                norm_qs.append(kept)
+                continue
+            # Fast pass must never downgrade an already verified question
+            if is_fast and p_match is not None and p_match.get("confidence_stage", "verified") == "verified":
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                norm_qs.append(kept)
+                continue
+
             prio = str(q.get("priority") or "medium").strip().lower()
             if prio not in ("high", "medium", "low"):
                 prio = "medium"
-            rf = q.get("related_files") or []
-            if isinstance(rf, str):
-                rf = [rf] if rf.strip() else []
-            related = [str(f).strip() for f in rf if str(f).strip()][:8]
-            is_resolved = bool(q.get("resolved", False)) or (qid in resolved_ids) or (q_text in resolved_texts)
-            norm_qs.append(
-                {
-                    "id": qid,
-                    "priority": prio,
-                    "question": q_text,
-                    "reason": str(q.get("reason") or "").strip(),
-                    "related_files": related,
-                    "resolved": is_resolved,
-                }
+            related = _normalize_related_files(q.get("related_files"))
+            ls, le = _extract_line_bounds(q, related[0] if related else "")
+            if related and ls is not None:
+                related[0] = _attach_line_hint(related[0], ls, le)
+            is_resolved = (
+                bool(q.get("resolved", False))
+                or (qid in resolved_ids)
+                or (q_text in resolved_texts)
+                or bool(p_match and p_match.get("resolved"))
             )
-    elif isinstance(prev.get("open_questions"), list):
-        norm_qs = list(prev["open_questions"])
+            entry_q: Dict[str, Any] = {
+                "id": qid,
+                "priority": prio,
+                "question": q_text,
+                "reason": str(q.get("reason") or "").strip(),
+                "related_files": related,
+                "resolved": is_resolved,
+                "confidence_stage": stage_label,
+                "line_start": ls,
+                "line_end": le,
+                "edited_by_user": False,
+            }
+            if is_fast and turn_id is not None:
+                entry_q["fast_turn_id"] = int(turn_id)
+            if p_match and p_match.get("converted_to"):
+                entry_q["converted_to"] = p_match["converted_to"]
+            norm_qs.append(entry_q)
+    elif prev_qs:
+        norm_qs = [dict(q) for q in prev_qs]
+        used_prev_q = set(range(len(prev_qs)))
 
+    # Preserve unmerged user-edited items (and existing verified items during fast pass)
+    for idx, pq in enumerate(prev_qs):
+        if idx in used_prev_q:
+            continue
+        if pq.get("edited_by_user") or (is_fast and pq.get("confidence_stage", "verified") == "verified"):
+            kept = dict(pq)
+            kept.setdefault("confidence_stage", "verified")
+            norm_qs.append(kept)
+
+    # ── 2. Code Conflicts ───────────────────────────────────────────────────
+    prev_cs = [c for c in (prev.get("code_conflicts") or []) if isinstance(c, dict)]
     raw_cs = candidate.get("code_conflicts")
     norm_cs: List[Dict[str, Any]] = []
+    used_prev_c: set[int] = set()
     if isinstance(raw_cs, list):
         for idx, c in enumerate(raw_cs, 1):
             if not isinstance(c, dict):
@@ -1326,24 +1542,61 @@ def normalize_and_merge_analysis(
             if not (title or detail):
                 continue
             cid = str(c.get("id") or f"c{idx}").strip() or f"c{idx}"
+            if _is_deleted("conflict", {"title": title or detail[:40], "detail": detail}):
+                continue
+            p_idx, p_match = _find_prev_match(cid, title or detail, prev_cs, lambda x: x.get("title") or x.get("detail"), used_prev_c)
+            if p_idx is not None:
+                used_prev_c.add(p_idx)
+            if p_match is not None and p_match.get("edited_by_user"):
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("edited_by_user", True)
+                norm_cs.append(kept)
+                continue
+            if is_fast and p_match is not None and p_match.get("confidence_stage", "verified") == "verified":
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                norm_cs.append(kept)
+                continue
+
             sev = str(c.get("severity") or "warning").strip().lower()
             if sev not in ("error", "warning", "info"):
                 sev = "warning"
-            norm_cs.append(
-                {
-                    "id": cid,
-                    "severity": sev,
-                    "title": title or detail[:40],
-                    "detail": detail,
-                    "file": str(c.get("file") or "").strip(),
-                }
-            )
-    elif isinstance(prev.get("code_conflicts"), list):
-        norm_cs = list(prev["code_conflicts"])
+            file_raw = str(c.get("file") or "").strip().strip("`")
+            ls, le = _extract_line_bounds(c, file_raw)
+            file_val = _attach_line_hint(file_raw, ls, le) if file_raw else ""
+            entry_c: Dict[str, Any] = {
+                "id": cid,
+                "severity": sev,
+                "title": title or detail[:40],
+                "detail": detail,
+                "file": file_val,
+                "confidence_stage": stage_label,
+                "line_start": ls,
+                "line_end": le,
+                "edited_by_user": False,
+            }
+            if is_fast and turn_id is not None:
+                entry_c["fast_turn_id"] = int(turn_id)
+            norm_cs.append(entry_c)
+    elif prev_cs:
+        norm_cs = [dict(c) for c in prev_cs]
+        used_prev_c = set(range(len(prev_cs)))
 
+    for idx, pc in enumerate(prev_cs):
+        if idx in used_prev_c:
+            continue
+        if pc.get("edited_by_user") or (is_fast and pc.get("confidence_stage", "verified") == "verified"):
+            kept = dict(pc)
+            kept.setdefault("confidence_stage", "verified")
+            norm_cs.append(kept)
+
+    # ── 3. Confirmed Requirements ───────────────────────────────────────────
     my_label = str((my_profile or {}).get("display_label") or "我").strip() or "我"
+    prev_rs = [r for r in (prev.get("confirmed_requirements") or []) if isinstance(r, dict)]
     raw_rs = candidate.get("confirmed_requirements")
     norm_rs: List[Dict[str, Any]] = []
+    used_prev_r: set[int] = set()
     if isinstance(raw_rs, list):
         for idx, r in enumerate(raw_rs, 1):
             if not isinstance(r, dict):
@@ -1352,6 +1605,23 @@ def normalize_and_merge_analysis(
             if not content:
                 continue
             rid = str(r.get("id") or f"r{idx}").strip() or f"r{idx}"
+            if _is_deleted("requirement", {"content": content}):
+                continue
+            p_idx, p_match = _find_prev_match(rid, content, prev_rs, lambda x: x.get("content"), used_prev_r)
+            if p_idx is not None:
+                used_prev_r.add(p_idx)
+            if p_match is not None and p_match.get("edited_by_user"):
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("edited_by_user", True)
+                norm_rs.append(kept)
+                continue
+            if is_fast and p_match is not None and p_match.get("confidence_stage", "verified") == "verified":
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                norm_rs.append(kept)
+                continue
+
             otype = str(r.get("owner_type") or "unassigned").strip().lower()
             if otype not in ("me", "other", "unassigned"):
                 otype = "unassigned"
@@ -1360,28 +1630,49 @@ def normalize_and_merge_analysis(
                 owner = my_label
             elif otype == "unassigned":
                 owner = owner or "待认领"
-            norm_rs.append(
-                {
-                    "id": rid,
-                    "module": str(r.get("module") or "通用").strip() or "通用",
-                    "owner_type": otype,
-                    "owner": owner,
-                    "owner_reason": str(r.get("owner_reason") or "").strip(),
-                    "content": content,
-                    "related_files": _normalize_related_files(r.get("related_files")),
-                    "source_entry_ids": _normalize_entry_ids(r.get("source_entry_ids")),
-                }
-            )
-    elif isinstance(prev.get("confirmed_requirements"), list):
-        for r in prev["confirmed_requirements"]:
-            if isinstance(r, dict):
-                item = dict(r)
-                item["related_files"] = _normalize_related_files(item.get("related_files"))
-                item["source_entry_ids"] = _normalize_entry_ids(item.get("source_entry_ids"))
-                norm_rs.append(item)
+            related = _normalize_related_files(r.get("related_files"))
+            ls, le = _extract_line_bounds(r, related[0] if related else "")
+            if related and ls is not None:
+                related[0] = _attach_line_hint(related[0], ls, le)
+            entry_r: Dict[str, Any] = {
+                "id": rid,
+                "module": str(r.get("module") or "通用").strip() or "通用",
+                "owner_type": otype,
+                "owner": owner,
+                "owner_reason": str(r.get("owner_reason") or "").strip(),
+                "content": content,
+                "related_files": related,
+                "source_entry_ids": _normalize_entry_ids(r.get("source_entry_ids")),
+                "confidence_stage": stage_label,
+                "line_start": ls,
+                "line_end": le,
+                "edited_by_user": False,
+            }
+            if is_fast and turn_id is not None:
+                entry_r["fast_turn_id"] = int(turn_id)
+            norm_rs.append(entry_r)
+    elif prev_rs:
+        for r in prev_rs:
+            item = dict(r)
+            item["related_files"] = _normalize_related_files(item.get("related_files"))
+            item["source_entry_ids"] = _normalize_entry_ids(item.get("source_entry_ids"))
+            item.setdefault("confidence_stage", "verified")
+            norm_rs.append(item)
+        used_prev_r = set(range(len(prev_rs)))
 
+    for idx, pr in enumerate(prev_rs):
+        if idx in used_prev_r:
+            continue
+        if pr.get("edited_by_user") or (is_fast and pr.get("confidence_stage", "verified") == "verified"):
+            kept = dict(pr)
+            kept.setdefault("confidence_stage", "verified")
+            norm_rs.append(kept)
+
+    # ── 4. Rejected Decisions ───────────────────────────────────────────────
+    prev_rj = [d for d in (prev.get("rejected_decisions") or []) if isinstance(d, dict)]
     raw_rj = candidate.get("rejected_decisions")
     norm_rj: List[Dict[str, Any]] = []
+    used_prev_rj: set[int] = set()
     if isinstance(raw_rj, list):
         for idx, d in enumerate(raw_rj, 1):
             if not isinstance(d, dict):
@@ -1391,29 +1682,58 @@ def normalize_and_merge_analysis(
             if not (proposal or reason):
                 continue
             did = str(d.get("id") or f"d{idx}").strip() or f"d{idx}"
+            if _is_deleted("rejected", {"proposal": proposal or reason[:60], "reason": reason}):
+                continue
+            p_idx, p_match = _find_prev_match(did, proposal or reason, prev_rj, lambda x: x.get("proposal") or x.get("reason"), used_prev_rj)
+            if p_idx is not None:
+                used_prev_rj.add(p_idx)
+            if p_match is not None and p_match.get("edited_by_user"):
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("edited_by_user", True)
+                norm_rj.append(kept)
+                continue
+            if is_fast and p_match is not None and p_match.get("confidence_stage", "verified") == "verified":
+                kept = dict(p_match)
+                kept.setdefault("confidence_stage", "verified")
+                norm_rj.append(kept)
+                continue
+            entry_d: Dict[str, Any] = {
+                "id": did,
+                "proposal": proposal or reason[:60],
+                "reason": reason,
+                "source_entry_ids": _normalize_entry_ids(d.get("source_entry_ids")),
+                "confidence_stage": stage_label,
+                "edited_by_user": False,
+            }
+            if is_fast and turn_id is not None:
+                entry_d["fast_turn_id"] = int(turn_id)
+            norm_rj.append(entry_d)
+    elif prev_rj:
+        for idx, d in enumerate(prev_rj, 1):
+            proposal = str(d.get("proposal") or d.get("title") or d.get("content") or "").strip()
+            reason = str(d.get("reason") or d.get("detail") or "").strip()
+            if not (proposal or reason):
+                continue
             norm_rj.append(
                 {
-                    "id": did,
+                    "id": str(d.get("id") or f"d{idx}").strip() or f"d{idx}",
                     "proposal": proposal or reason[:60],
                     "reason": reason,
                     "source_entry_ids": _normalize_entry_ids(d.get("source_entry_ids")),
+                    "confidence_stage": str(d.get("confidence_stage") or "verified"),
+                    "edited_by_user": bool(d.get("edited_by_user", False)),
                 }
             )
-    elif isinstance(prev.get("rejected_decisions"), list):
-        for idx, d in enumerate(prev["rejected_decisions"], 1):
-            if isinstance(d, dict):
-                proposal = str(d.get("proposal") or d.get("title") or d.get("content") or "").strip()
-                reason = str(d.get("reason") or d.get("detail") or "").strip()
-                if not (proposal or reason):
-                    continue
-                norm_rj.append(
-                    {
-                        "id": str(d.get("id") or f"d{idx}").strip() or f"d{idx}",
-                        "proposal": proposal or reason[:60],
-                        "reason": reason,
-                        "source_entry_ids": _normalize_entry_ids(d.get("source_entry_ids")),
-                    }
-                )
+        used_prev_rj = set(range(len(prev_rj)))
+
+    for idx, pd in enumerate(prev_rj):
+        if idx in used_prev_rj:
+            continue
+        if pd.get("edited_by_user") or (is_fast and pd.get("confidence_stage", "verified") == "verified"):
+            kept = dict(pd)
+            kept.setdefault("confidence_stage", "verified")
+            norm_rj.append(kept)
 
     summary = str(candidate.get("summary") or "").strip() or str(prev.get("summary") or "").strip()
     cand_eid = 0
@@ -1430,11 +1750,13 @@ def normalize_and_merge_analysis(
     return {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "last_processed_entry_id": max(int(latest_entry_id or 0), cand_eid, prev_eid),
+        "analysis_stage": stage_label,
         "summary": summary or "已完成本轮会议转写分析。",
         "open_questions": norm_qs,
         "code_conflicts": norm_cs,
         "confirmed_requirements": norm_rs,
         "rejected_decisions": norm_rj,
+        "deleted_fingerprints": deleted_fps_list,
     }
 
 
@@ -1515,9 +1837,10 @@ def render_prd_markdown(
         lines.append("- 暂无。")
 
     lines.extend(["", "## 3. 待确认追问（Open Questions）", ""])
-    if qs:
+    visible_qs = [q for q in qs if not q.get("converted_to")]
+    if visible_qs:
         prio_label = {"high": "高", "medium": "中", "low": "低"}
-        for q in qs:
+        for q in visible_qs:
             mark = "x" if q.get("resolved") else " "
             pl = prio_label.get(str(q.get("priority", "medium")).lower(), "中")
             files = _normalize_related_files(q.get("related_files"))

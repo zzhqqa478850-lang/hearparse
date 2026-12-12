@@ -58,7 +58,9 @@ FILE_MAP = [
     ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
     ("CHANGELOG.md", "CHANGELOG.md"),
     ("VERSION", "VERSION"),
+    ("pyproject.toml", "pyproject.toml"),
     ("requirements.txt", "requirements.txt"),
+    ("requirements-dev.txt", "requirements-dev.txt"),
     ("requirements-desktop.txt", "requirements-desktop.txt"),
     ("frontend/index.html", "frontend/index.html"),
     ("启动听析.bat", "启动听析.bat"),
@@ -69,8 +71,11 @@ DIR_ALLOWLIST = [
     "assets/icons",
     "backend",
     "desktop",
+    "frontend/css",
+    "frontend/js",
     "installer",
     "scripts",
+    "tests",
     "website",
 ]
 

@@ -30,6 +30,8 @@ datas = [
     (str(REPO_ROOT / "NOTICE"), "."),
     (str(REPO_ROOT / "THIRD_PARTY_NOTICES.md"), "."),
     (str(REPO_ROOT / "frontend" / "index.html"), "frontend"),
+    (str(REPO_ROOT / "frontend" / "css"), "frontend/css"),
+    (str(REPO_ROOT / "frontend" / "js"), "frontend/js"),
     (str(REPO_ROOT / "assets" / "icons"), "assets/icons"),
     (str(REPO_ROOT / "scripts" / "wait_for_meeting_update.py"), "scripts"),
 ]
@@ -42,6 +44,8 @@ hiddenimports = [
     "backend.asr_engine",
     "backend.workspace_sync",
     "backend.workspace_tools",
+    "backend.repo_indexer",
+    "backend.ide_launcher",
     "backend.ai_runner",
     "backend.telemetry",
     "backend.antigravity_bridge",

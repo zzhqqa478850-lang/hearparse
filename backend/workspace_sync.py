@@ -11,10 +11,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.paths import get_bundle_dir, get_config_file, get_user_data_dir
+from backend.repo_indexer import RepoIndexer, build_index_status_view
 from backend.workspace_tools import (
-    build_repo_map,
+    _extract_line_bounds,
+    _normalize_related_files,
+    item_fingerprint,
     render_prd_markdown,
     scan_workspace_hotword_candidates,
+    write_analysis_and_prd,
 )
 
 REPO_MAP_TTL_SEC = 300.0
@@ -188,6 +192,7 @@ class WorkspaceSyncManager:
         self._filtered_entries_since_trigger: int = 0
         self._last_trigger_ts: float = 0.0
         self._cache_lock = threading.Lock()
+        self._analysis_write_lock = threading.Lock()
         self._repo_map_cache: Dict[str, Dict[str, Any]] = {}
         self._repo_map_inflight: set[str] = set()
         self._candidates_cache: Dict[str, List[str]] = {}
@@ -218,7 +223,11 @@ class WorkspaceSyncManager:
                 "ai_api_base_url": "https://api.deepseek.com/v1",
                 "ai_api_key": "",
                 "ai_api_model": "deepseek-chat",
+                "ai_api_fast_model": "",
                 "ai_api_enable_tools": True,
+                "ai_dual_pass_enabled": True,
+                "preferred_ide": "vscode",
+                "custom_ide_cmd": "",
                 "quick_hotkey": "Ctrl+Alt+L",
                 "prompt_on_stop": True,
                 "telemetry_enabled": True,
@@ -227,6 +236,7 @@ class WorkspaceSyncManager:
                 "telemetry_last_meeting_date": "",
                 "dismissed_update_version": "",
                 "workspace_hotwords": {},
+                "workspace_hotwords_muted": {},
             },
         )
         # Migrate legacy faster-whisper config automatically
@@ -251,7 +261,12 @@ class WorkspaceSyncManager:
         cfg.setdefault("ai_api_base_url", "https://api.deepseek.com/v1")
         cfg.setdefault("ai_api_key", "")
         cfg.setdefault("ai_api_model", "deepseek-chat")
+        cfg.setdefault("ai_api_fast_model", "")
         cfg.setdefault("ai_api_enable_tools", True)
+        cfg.setdefault("ai_dual_pass_enabled", True)
+        if cfg.get("preferred_ide") not in ("vscode", "cursor", "windsurf", "idea", "pycharm", "auto", "custom"):
+            cfg["preferred_ide"] = "vscode"
+        cfg.setdefault("custom_ide_cmd", "")
         cfg.setdefault("quick_hotkey", "Ctrl+Alt+L")
         cfg.setdefault("prompt_on_stop", True)
         cfg.setdefault("telemetry_enabled", True)
@@ -261,9 +276,11 @@ class WorkspaceSyncManager:
         cfg.setdefault("dismissed_update_version", "")
         if not isinstance(cfg.get("workspace_hotwords"), dict):
             cfg["workspace_hotwords"] = {}
+        if not isinstance(cfg.get("workspace_hotwords_muted"), dict):
+            cfg["workspace_hotwords_muted"] = {}
         return cfg
 
-    # ── Per-Workspace Hotwords & In-Memory Repo Map Cache ───────────────────
+    # ── Per-Workspace Hotwords & Persistent Incremental Repo Index ─────────
     def _resolve_workspace(self, workspace: Optional[Path] = None) -> Optional[Path]:
         ws = workspace if workspace is not None else self.current_workspace
         if not ws:
@@ -273,17 +290,27 @@ class WorkspaceSyncManager:
         except OSError:
             return None
 
-    def _compute_and_store_index(self, ws: Path, key: str) -> Tuple[Dict[str, Any], List[str]]:
-        repo_map = build_repo_map(ws)
-        candidates = scan_workspace_hotword_candidates(ws)
+    def _compute_and_store_index(
+        self,
+        ws: Path,
+        key: str,
+        *,
+        force_rebuild: bool = False,
+    ) -> Tuple[Dict[str, Any], List[str]]:
+        indexer = RepoIndexer(ws)
+        raw_index = indexer.sync(force_rebuild=force_rebuild)
+        status_view = build_index_status_view(raw_index)
+        summary_text = str(raw_index.get("summary_text") or "")
+        auto_hotwords = list(raw_index.get("hotwords_auto") or [])
+        repo_map = {**status_view, "text": summary_text}
         entry = {**repo_map, "_monotonic_ts": time.monotonic()}
         with self._cache_lock:
             self._repo_map_cache[key] = entry
-            self._candidates_cache[key] = candidates
-        return repo_map, candidates
+            self._candidates_cache[key] = auto_hotwords
+        return repo_map, auto_hotwords
 
     def schedule_workspace_index(self, workspace: Optional[Path] = None, force: bool = False) -> None:
-        """Silently warms the in-memory Repo Map and default hotword candidates in a daemon thread."""
+        """Silently warms/syncs the persistent incremental index & deep hotwords in a daemon thread."""
         ws = self._resolve_workspace(workspace)
         if not ws or not ws.is_dir():
             return
@@ -304,7 +331,7 @@ class WorkspaceSyncManager:
 
         def _worker() -> None:
             try:
-                self._compute_and_store_index(ws, key)
+                self._compute_and_store_index(ws, key, force_rebuild=False)
             except Exception:
                 pass
             finally:
@@ -313,14 +340,28 @@ class WorkspaceSyncManager:
 
         threading.Thread(target=_worker, daemon=True, name="workspace-index").start()
 
-    def refresh_workspace_index(self, workspace: Optional[Path] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        """Synchronously rebuilds Repo Map and auto-scanned hotword candidates for the target workspace."""
+    def refresh_workspace_index(
+        self,
+        workspace: Optional[Path] = None,
+        *,
+        force_rebuild: bool = True,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Synchronously rebuilds (or incrementally refreshes) the persistent workspace index."""
         ws = self._resolve_workspace(workspace)
         if not ws or not ws.is_dir():
             raise ValueError("请先选择一个有效的工作区")
         key = _workspace_config_key(ws)
-        self._compute_and_store_index(ws, key)
+        self._compute_and_store_index(ws, key, force_rebuild=force_rebuild)
         return self.get_repo_map_status(ws), self.get_workspace_hotwords(ws, allow_sync_scan=False)
+
+    def sync_workspace_index_incremental(self, workspace: Optional[Path] = None) -> Dict[str, Any]:
+        """Fast (<1s) incremental index refresh called prior to live AI analysis turns."""
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            return self.get_repo_map(ws, allow_sync=False)
+        key = _workspace_config_key(ws)
+        repo_map, _ = self._compute_and_store_index(ws, key, force_rebuild=False)
+        return repo_map
 
     def get_repo_map(
         self,
@@ -328,6 +369,7 @@ class WorkspaceSyncManager:
         *,
         refresh: bool = False,
         allow_sync: bool = True,
+        force_rebuild: bool = False,
     ) -> Dict[str, Any]:
         ws = self._resolve_workspace(workspace)
         if not ws:
@@ -335,10 +377,17 @@ class WorkspaceSyncManager:
                 "workspace": "",
                 "ready": False,
                 "text": "",
+                "file_count": 0,
                 "tree_count": 0,
                 "key_file_count": 0,
+                "symbol_count": 0,
+                "route_count": 0,
+                "table_count": 0,
+                "hotwords_auto_count": 0,
+                "hotwords_auto": [],
                 "truncated": False,
                 "chars": 0,
+                "updated_at": "",
                 "generated_at": "",
                 "elapsed_ms": 0,
             }
@@ -349,23 +398,33 @@ class WorkspaceSyncManager:
             if cached is not None:
                 age = time.monotonic() - float(cached.get("_monotonic_ts", 0.0))
                 if age >= REPO_MAP_TTL_SEC:
-                    # Serve stale snapshot immediately during live meetings while refreshing silently
                     self.schedule_workspace_index(ws, force=True)
                 return {k: v for k, v in cached.items() if k != "_monotonic_ts"}
         if not allow_sync:
+            # Fast-path: load cached metadata from disk immediately while triggering background incremental sync
+            disk_status = RepoIndexer(ws).get_cached_status()
             self.schedule_workspace_index(ws, force=refresh)
+            if disk_status is not None:
+                return {**disk_status, "text": ""}
             return {
                 "workspace": str(ws),
                 "ready": False,
                 "text": "",
+                "file_count": 0,
                 "tree_count": 0,
                 "key_file_count": 0,
+                "symbol_count": 0,
+                "route_count": 0,
+                "table_count": 0,
+                "hotwords_auto_count": 0,
+                "hotwords_auto": [],
                 "truncated": False,
                 "chars": 0,
+                "updated_at": "",
                 "generated_at": "",
                 "elapsed_ms": 0,
             }
-        repo_map, _ = self._compute_and_store_index(ws, key)
+        repo_map, _ = self._compute_and_store_index(ws, key, force_rebuild=force_rebuild)
         return repo_map
 
     def get_repo_map_status(self, workspace: Optional[Path] = None) -> Dict[str, Any]:
@@ -373,8 +432,13 @@ class WorkspaceSyncManager:
         info.pop("text", None)
         return info
 
-    def _get_manual_hotwords_for_key(self, key: str) -> List[str]:
-        hw_map = self.config.get("workspace_hotwords")
+    def get_index_status(self, workspace: Optional[Path] = None, *, allow_sync: bool = False) -> Dict[str, Any]:
+        info = self.get_repo_map(workspace, allow_sync=allow_sync)
+        info.pop("text", None)
+        return info
+
+    def _get_list_for_workspace_key(self, cfg_field: str, key: str) -> List[str]:
+        hw_map = self.config.get(cfg_field)
         if not isinstance(hw_map, dict):
             return []
         if key in hw_map:
@@ -387,6 +451,28 @@ class WorkspaceSyncManager:
                 continue
         return []
 
+    def _set_list_for_workspace_key(self, cfg_field: str, key: str, items: List[str]) -> None:
+        hw_map = self.config.get(cfg_field)
+        if not isinstance(hw_map, dict):
+            hw_map = {}
+        for existing_k in [k for k in list(hw_map.keys()) if k != key]:
+            try:
+                if _workspace_config_key(existing_k) == key:
+                    hw_map.pop(existing_k, None)
+            except OSError:
+                pass
+        if items:
+            hw_map[key] = items
+        else:
+            hw_map.pop(key, None)
+        self.config[cfg_field] = hw_map
+
+    def _get_manual_hotwords_for_key(self, key: str) -> List[str]:
+        return self._get_list_for_workspace_key("workspace_hotwords", key)
+
+    def _get_muted_hotwords_for_key(self, key: str) -> List[str]:
+        return self._get_list_for_workspace_key("workspace_hotwords_muted", key)
+
     def get_workspace_hotwords(
         self,
         workspace: Optional[Path] = None,
@@ -397,6 +483,8 @@ class WorkspaceSyncManager:
         if not ws:
             return {
                 "workspace": "",
+                "auto": [],
+                "muted": [],
                 "manual": [],
                 "manual_text": "",
                 "candidates": [],
@@ -404,52 +492,83 @@ class WorkspaceSyncManager:
             }
         key = _workspace_config_key(ws)
         manual = self._get_manual_hotwords_for_key(key)
+        muted = self._get_muted_hotwords_for_key(key)
         with self._cache_lock:
-            candidates = list(self._candidates_cache[key]) if key in self._candidates_cache else None
-        if candidates is None:
-            if allow_sync_scan and ws.is_dir():
-                candidates = scan_workspace_hotword_candidates(ws)
+            auto_all = list(self._candidates_cache[key]) if key in self._candidates_cache else None
+        if auto_all is None:
+            disk_status = RepoIndexer(ws).get_cached_status()
+            if disk_status and disk_status.get("hotwords_auto"):
+                auto_all = list(disk_status["hotwords_auto"])
                 with self._cache_lock:
-                    self._candidates_cache[key] = candidates
+                    self._candidates_cache[key] = auto_all
+                self.schedule_workspace_index(ws)
+            elif allow_sync_scan and ws.is_dir():
+                _, auto_all = self._compute_and_store_index(ws, key, force_rebuild=False)
+                if not auto_all:
+                    auto_all = scan_workspace_hotword_candidates(ws)
+                    with self._cache_lock:
+                        self._candidates_cache[key] = auto_all
             else:
                 self.schedule_workspace_index(ws)
-                candidates = []
+                auto_all = []
 
+        muted_lower = {t.lower() for t in muted}
         manual_lower = {t.lower() for t in manual}
-        extra_candidates = [c for c in candidates if c.lower() not in manual_lower]
-        effective = (manual + extra_candidates)[:60]
+        active_auto = [t for t in auto_all if t.lower() not in muted_lower]
+        extra_auto = [t for t in active_auto if t.lower() not in manual_lower]
+        effective = (manual + extra_auto)[:80]
         return {
             "workspace": str(ws),
+            "auto": active_auto[:36],
+            "muted": muted,
             "manual": manual,
             "manual_text": "\n".join(manual),
-            "candidates": extra_candidates[:20],
+            "candidates": extra_auto[:24],
             "effective": effective,
         }
 
-    def set_workspace_hotwords(self, hotwords: Any, workspace: Optional[Path] = None) -> Dict[str, Any]:
-        """Saves per-workspace manual hotwords inside user-dir config.json (zero files written to repo)."""
+    def set_workspace_hotwords(
+        self,
+        hotwords: Any = None,
+        workspace: Optional[Path] = None,
+        *,
+        muted: Any = None,
+        mute_term: Optional[str] = None,
+        unmute_term: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Saves per-workspace manual hotwords and/or muted auto-hotwords inside user-dir config.json."""
         ws = self._resolve_workspace(workspace)
         if not ws:
             raise ValueError("请先选择一个项目工作区")
         key = _workspace_config_key(ws)
-        parsed = parse_hotwords(hotwords)
-        hw_map = self.config.get("workspace_hotwords")
-        if not isinstance(hw_map, dict):
-            hw_map = {}
-        # Drop any legacy differently-cased duplicate keys for the same directory
-        for existing_k in [k for k in list(hw_map.keys()) if k != key]:
-            try:
-                if _workspace_config_key(existing_k) == key:
-                    hw_map.pop(existing_k, None)
-            except OSError:
-                pass
-        if parsed:
-            hw_map[key] = parsed
-        else:
-            hw_map.pop(key, None)
-        self.config["workspace_hotwords"] = hw_map
+
+        if hotwords is not None:
+            parsed = parse_hotwords(hotwords)
+            self._set_list_for_workspace_key("workspace_hotwords", key, parsed)
+
+        if muted is not None:
+            parsed_muted = parse_hotwords(muted, limit=120)
+            self._set_list_for_workspace_key("workspace_hotwords_muted", key, parsed_muted)
+
+        if mute_term is not None:
+            term = str(mute_term or "").strip()
+            if term:
+                cur_muted = self._get_muted_hotwords_for_key(key)
+                if not any(m.lower() == term.lower() for m in cur_muted):
+                    cur_muted.append(term)
+                self._set_list_for_workspace_key("workspace_hotwords_muted", key, cur_muted[:120])
+
+        if unmute_term is not None:
+            term = str(unmute_term or "").strip()
+            if term:
+                cur_muted = [
+                    m for m in self._get_muted_hotwords_for_key(key)
+                    if m.lower() != term.lower()
+                ]
+                self._set_list_for_workspace_key("workspace_hotwords_muted", key, cur_muted)
+
         self.save_config()
-        return self.get_workspace_hotwords(ws, allow_sync_scan=True)
+        return self.get_workspace_hotwords(ws, allow_sync_scan=False)
 
     def get_my_profile(self) -> Dict[str, Any]:
         name = str(self.config.get("my_name", "") or "").strip()
@@ -529,9 +648,13 @@ class WorkspaceSyncManager:
             "ai_api_preset": self.config.get("ai_api_preset", "deepseek"),
             "ai_api_base_url": self.config.get("ai_api_base_url", "https://api.deepseek.com/v1"),
             "ai_api_model": self.config.get("ai_api_model", "deepseek-chat"),
+            "ai_api_fast_model": self.config.get("ai_api_fast_model", ""),
             "ai_api_key_set": bool(raw_key),
             "ai_api_key_masked": masked,
             "ai_api_enable_tools": bool(self.config.get("ai_api_enable_tools", True)),
+            "ai_dual_pass_enabled": bool(self.config.get("ai_dual_pass_enabled", True)),
+            "preferred_ide": str(self.config.get("preferred_ide", "vscode") or "vscode"),
+            "custom_ide_cmd": str(self.config.get("custom_ide_cmd", "") or ""),
             "quick_hotkey": self.config.get("quick_hotkey", "Ctrl+Alt+L"),
             "prompt_on_stop": bool(self.config.get("prompt_on_stop", True)),
             "telemetry_enabled": bool(self.config.get("telemetry_enabled", True)),
@@ -549,6 +672,8 @@ class WorkspaceSyncManager:
             "ai_api_preset",
             "ai_api_base_url",
             "ai_api_model",
+            "ai_api_fast_model",
+            "custom_ide_cmd",
             "quick_hotkey",
             "dismissed_update_version",
         }
@@ -557,6 +682,7 @@ class WorkspaceSyncManager:
             "auto_trigger_enabled",
             "ai_auto_connect",
             "ai_api_enable_tools",
+            "ai_dual_pass_enabled",
             "prompt_on_stop",
             "telemetry_enabled",
         }
@@ -576,7 +702,11 @@ class WorkspaceSyncManager:
             "ai_api_preset",
             "ai_api_base_url",
             "ai_api_model",
+            "ai_api_fast_model",
             "ai_api_enable_tools",
+            "ai_dual_pass_enabled",
+            "preferred_ide",
+            "custom_ide_cmd",
             "quick_hotkey",
             "prompt_on_stop",
             "telemetry_enabled",
@@ -591,6 +721,10 @@ class WorkspaceSyncManager:
                 elif key == "ai_cli_provider":
                     val = str(raw_val).strip().lower()
                     if val not in ("auto", "agy", "claude", "codex", "gemini", "custom"):
+                        continue
+                elif key == "preferred_ide":
+                    val = str(raw_val).strip().lower()
+                    if val not in ("vscode", "cursor", "windsurf", "idea", "pycharm", "auto", "custom"):
                         continue
                 elif key in bool_keys:
                     val = bool(raw_val)
@@ -672,11 +806,13 @@ class WorkspaceSyncManager:
                 {
                     "updated_at": "",
                     "last_processed_entry_id": 0,
+                    "analysis_stage": "idle",
                     "summary": "等待 AI 助手接入分析会议内容...",
                     "open_questions": [],
                     "code_conflicts": [],
                     "confirmed_requirements": [],
                     "rejected_decisions": [],
+                    "deleted_fingerprints": [],
                 },
             )
 
@@ -856,11 +992,13 @@ class WorkspaceSyncManager:
             {
                 "updated_at": "",
                 "last_processed_entry_id": 0,
+                "analysis_stage": "idle",
                 "summary": summary_text,
                 "open_questions": [],
                 "code_conflicts": [],
                 "confirmed_requirements": [],
                 "rejected_decisions": [],
+                "deleted_fingerprints": [],
             },
         )
         (self.copilot_dir / "PRD_draft.md").write_text(
@@ -1084,33 +1222,316 @@ class WorkspaceSyncManager:
         default: Dict[str, Any] = {
             "updated_at": "",
             "last_processed_entry_id": 0,
+            "analysis_stage": "idle",
             "summary": "请先选择工作区并启动语音收听",
             "open_questions": [],
             "code_conflicts": [],
             "confirmed_requirements": [],
             "rejected_decisions": [],
+            "deleted_fingerprints": [],
         }
         if not self.copilot_dir:
             return default
         data = _read_json(self.copilot_dir / "analysis.json", default)
         if not isinstance(data, dict):
             return default
+        data.setdefault("analysis_stage", "verified")
         data.setdefault("open_questions", [])
         data.setdefault("code_conflicts", [])
         data.setdefault("confirmed_requirements", [])
         data.setdefault("rejected_decisions", [])
+        data.setdefault("deleted_fingerprints", [])
         return data
 
+    def _next_item_id(self, items: List[Dict[str, Any]], prefix: str) -> str:
+        max_num = 0
+        pat = re.compile(rf"^{re.escape(prefix)}(\d+)$", re.IGNORECASE)
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            m = pat.match(str(it.get("id") or "").strip())
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        return f"{prefix}{max_num + 1}"
+
+    def _record_deleted_fingerprint(self, analysis: Dict[str, Any], category: str, item: Dict[str, Any]) -> None:
+        fp = item_fingerprint(category, item)
+        if not fp:
+            return
+        fps = [str(x).strip() for x in (analysis.get("deleted_fingerprints") or []) if str(x).strip()]
+        if fp not in fps:
+            fps.append(fp)
+        analysis["deleted_fingerprints"] = fps[-200:]
+
+    def _persist_review_analysis(self, analysis: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+        assert self.current_workspace is not None
+        analysis["updated_at"] = _now_iso()
+        agent_name = str((self.get_agent_status() or {}).get("agent_name") or "审定台").strip() or "审定台"
+        write_analysis_and_prd(
+            self.current_workspace,
+            analysis,
+            my_profile=self.get_my_profile(),
+            agent_name=agent_name,
+        )
+        return analysis, self.get_prd_markdown()
+
     def toggle_question_resolved(self, qid: str) -> Dict[str, Any]:
-        if not self.copilot_dir:
+        if not self.copilot_dir or not self.current_workspace:
             raise ValueError("请先选择一个工作区")
-        analysis = self.get_analysis()
-        for q in analysis.get("open_questions", []):
-            if str(q.get("id")) == str(qid):
-                q["resolved"] = not bool(q.get("resolved", False))
-                break
-        _atomic_write_json(self.copilot_dir / "analysis.json", analysis)
-        return analysis
+        with self._analysis_write_lock:
+            analysis = self.get_analysis()
+            for q in analysis.get("open_questions", []):
+                if str(q.get("id")) == str(qid):
+                    q["resolved"] = not bool(q.get("resolved", False))
+                    q["edited_by_user"] = True
+                    q["confidence_stage"] = "verified"
+                    q.pop("fast_turn_id", None)
+                    break
+            updated, _ = self._persist_review_analysis(analysis)
+            return updated
+
+    def update_analysis_item(
+        self,
+        category: str,
+        item_id: str,
+        updates: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], str]:
+        """Inline-edits or deletes an item from the post-meeting PRD review workbench."""
+        if not self.copilot_dir or not self.current_workspace:
+            raise ValueError("请先选择一个工作区")
+
+        cat_norm = str(category or "").strip().lower()
+        cat_map = {
+            "summary": ("summary", "summary"),
+            "question": ("open_questions", "question"),
+            "open_question": ("open_questions", "question"),
+            "open_questions": ("open_questions", "question"),
+            "conflict": ("code_conflicts", "conflict"),
+            "code_conflict": ("code_conflicts", "conflict"),
+            "code_conflicts": ("code_conflicts", "conflict"),
+            "requirement": ("confirmed_requirements", "requirement"),
+            "confirmed_requirement": ("confirmed_requirements", "requirement"),
+            "confirmed_requirements": ("confirmed_requirements", "requirement"),
+            "rejected": ("rejected_decisions", "rejected"),
+            "rejected_decision": ("rejected_decisions", "rejected"),
+            "rejected_decisions": ("rejected_decisions", "rejected"),
+        }
+        if cat_norm not in cat_map:
+            raise ValueError(f"不支持的条目类型: {category}")
+        list_key, fp_cat = cat_map[cat_norm]
+
+        with self._analysis_write_lock:
+            analysis = self.get_analysis()
+
+            if list_key == "summary":
+                new_summary = str(updates.get("summary") or "").strip()
+                if new_summary:
+                    analysis["summary"] = new_summary
+                return self._persist_review_analysis(analysis)
+
+            items = analysis.get(list_key)
+            if not isinstance(items, list):
+                raise ValueError("当前分析数据结构异常")
+
+            target_idx = -1
+            for i, it in enumerate(items):
+                if isinstance(it, dict) and str(it.get("id")) == str(item_id):
+                    target_idx = i
+                    break
+            if target_idx < 0:
+                raise KeyError(f"未找到指定条目: {category}/{item_id}")
+
+            target = items[target_idx]
+
+            # Handle deletion with anti-resurrection tombstone
+            if bool(updates.get("deleted")) or str(updates.get("action") or "").lower() == "delete":
+                removed = items.pop(target_idx)
+                self._record_deleted_fingerprint(analysis, fp_cat, removed)
+                return self._persist_review_analysis(analysis)
+
+            my_label = self.get_my_profile().get("display_label") or "我"
+
+            if fp_cat == "question":
+                if "question" in updates and updates["question"] is not None:
+                    q_txt = str(updates["question"]).strip()
+                    if not q_txt:
+                        raise ValueError("追问内容不能为空")
+                    target["question"] = q_txt
+                if "reason" in updates and updates["reason"] is not None:
+                    target["reason"] = str(updates["reason"]).strip()
+                if "priority" in updates and updates["priority"] is not None:
+                    prio = str(updates["priority"]).strip().lower()
+                    if prio in ("high", "medium", "low"):
+                        target["priority"] = prio
+                if "resolved" in updates and updates["resolved"] is not None:
+                    target["resolved"] = bool(updates["resolved"])
+                if "related_files" in updates and updates["related_files"] is not None:
+                    rfiles = _normalize_related_files(updates["related_files"])
+                    target["related_files"] = rfiles
+                    ls, le = _extract_line_bounds(updates, rfiles[0] if rfiles else "")
+                    target["line_start"] = ls
+                    target["line_end"] = le
+            elif fp_cat == "conflict":
+                if "title" in updates and updates["title"] is not None:
+                    t_txt = str(updates["title"]).strip()
+                    if not t_txt:
+                        raise ValueError("冲突标题不能为空")
+                    target["title"] = t_txt
+                if "detail" in updates and updates["detail"] is not None:
+                    target["detail"] = str(updates["detail"]).strip()
+                if "severity" in updates and updates["severity"] is not None:
+                    sev = str(updates["severity"]).strip().lower()
+                    if sev in ("error", "warning", "info"):
+                        target["severity"] = sev
+                if "file" in updates and updates["file"] is not None:
+                    f_val = str(updates["file"]).strip().strip("`")
+                    target["file"] = f_val
+                    ls, le = _extract_line_bounds(updates, f_val)
+                    target["line_start"] = ls
+                    target["line_end"] = le
+            elif fp_cat == "requirement":
+                if "content" in updates and updates["content"] is not None:
+                    c_txt = str(updates["content"]).strip()
+                    if not c_txt:
+                        raise ValueError("需求内容不能为空")
+                    target["content"] = c_txt
+                if "module" in updates and updates["module"] is not None:
+                    target["module"] = str(updates["module"]).strip() or "通用"
+                if "owner_type" in updates and updates["owner_type"] is not None:
+                    otype = str(updates["owner_type"]).strip().lower()
+                    if otype not in ("me", "other", "unassigned"):
+                        raise ValueError("owner_type 仅支持 me / other / unassigned")
+                    target["owner_type"] = otype
+                    if otype == "me":
+                        owner_in = str(updates.get("owner") or "").strip()
+                        if owner_in in ("待认领", "其他同事", "未分配"):
+                            owner_in = ""
+                        target["owner"] = owner_in or my_label
+                    elif otype == "unassigned":
+                        target["owner"] = "待认领"
+                    elif otype == "other":
+                        owner_in = str(updates.get("owner") or target.get("owner") or "").strip()
+                        if owner_in in ("待认领", my_label, "我"):
+                            owner_in = ""
+                        target["owner"] = owner_in or "其他同事"
+                elif "owner" in updates and updates["owner"] is not None:
+                    o_val = str(updates["owner"]).strip()
+                    if target.get("owner_type") == "unassigned":
+                        target["owner"] = o_val or "待认领"
+                    elif target.get("owner_type") == "me":
+                        target["owner"] = o_val or my_label
+                    else:
+                        target["owner"] = o_val or "其他同事"
+                if "owner_reason" in updates and updates["owner_reason"] is not None:
+                    target["owner_reason"] = str(updates["owner_reason"]).strip()
+                if "related_files" in updates and updates["related_files"] is not None:
+                    rfiles = _normalize_related_files(updates["related_files"])
+                    target["related_files"] = rfiles
+                    ls, le = _extract_line_bounds(updates, rfiles[0] if rfiles else "")
+                    target["line_start"] = ls
+                    target["line_end"] = le
+            elif fp_cat == "rejected":
+                if "proposal" in updates and updates["proposal"] is not None:
+                    p_txt = str(updates["proposal"]).strip()
+                    if not p_txt:
+                        raise ValueError("否决方案名称不能为空")
+                    target["proposal"] = p_txt
+                if "reason" in updates and updates["reason"] is not None:
+                    target["reason"] = str(updates["reason"]).strip()
+
+            target["edited_by_user"] = True
+            target["confidence_stage"] = "verified"
+            target.pop("fast_turn_id", None)
+            return self._persist_review_analysis(analysis)
+
+    def convert_question(
+        self,
+        qid: str,
+        payload: Dict[str, Any],
+    ) -> Tuple[str, Dict[str, Any], str]:
+        """Converts an open question into a confirmed requirement or rejected decision atomically."""
+        if not self.copilot_dir or not self.current_workspace:
+            raise ValueError("请先选择一个工作区")
+
+        target_kind = str(payload.get("target") or "").strip().lower()
+        if target_kind not in ("requirement", "rejected", "rejected_decision"):
+            raise ValueError("target 仅支持 'requirement' 或 'rejected'")
+
+        with self._analysis_write_lock:
+            analysis = self.get_analysis()
+            qs = analysis.get("open_questions") or []
+            src_q: Optional[Dict[str, Any]] = None
+            for q in qs:
+                if isinstance(q, dict) and str(q.get("id")) == str(qid):
+                    src_q = q
+                    break
+            if src_q is None:
+                raise KeyError(f"未找到追问条目: {qid}")
+
+            my_label = self.get_my_profile().get("display_label") or "我"
+            src_files = _normalize_related_files(
+                payload.get("related_files") if payload.get("related_files") is not None else src_q.get("related_files")
+            )
+            ls, le = _extract_line_bounds(src_q, src_files[0] if src_files else "")
+
+            if target_kind == "requirement":
+                reqs = analysis.setdefault("confirmed_requirements", [])
+                new_id = self._next_item_id(reqs, "r")
+                content = str(payload.get("content") or "").strip() or str(src_q.get("question") or "").strip()
+                if not content:
+                    raise ValueError("需求结论内容不能为空")
+                otype = str(payload.get("owner_type") or "unassigned").strip().lower()
+                if otype not in ("me", "other", "unassigned"):
+                    otype = "unassigned"
+                owner = str(payload.get("owner") or "").strip()
+                if otype == "me":
+                    owner = owner or my_label
+                elif otype == "unassigned":
+                    owner = "待认领"
+                else:
+                    owner = owner or "其他同事"
+                reqs.append(
+                    {
+                        "id": new_id,
+                        "module": str(payload.get("module") or "通用").strip() or "通用",
+                        "owner_type": otype,
+                        "owner": owner,
+                        "owner_reason": str(payload.get("owner_reason") or f"由追问 {str(qid).upper()} 确认转入").strip(),
+                        "content": content,
+                        "related_files": src_files,
+                        "source_entry_ids": [],
+                        "confidence_stage": "verified",
+                        "line_start": ls,
+                        "line_end": le,
+                        "edited_by_user": True,
+                    }
+                )
+            else:
+                rejected = analysis.setdefault("rejected_decisions", [])
+                new_id = self._next_item_id(rejected, "d")
+                proposal = str(payload.get("proposal") or "").strip() or str(src_q.get("question") or "").strip()
+                reason = str(payload.get("reason") or "").strip() or str(src_q.get("reason") or "").strip()
+                if not proposal:
+                    raise ValueError("否决方案名称不能为空")
+                rejected.append(
+                    {
+                        "id": new_id,
+                        "proposal": proposal,
+                        "reason": reason,
+                        "source_entry_ids": [],
+                        "confidence_stage": "verified",
+                        "edited_by_user": True,
+                    }
+                )
+
+            src_q["resolved"] = True
+            src_q["edited_by_user"] = True
+            src_q["confidence_stage"] = "verified"
+            src_q["converted_to"] = new_id
+            src_q.pop("fast_turn_id", None)
+
+            updated, prd_md = self._persist_review_analysis(analysis)
+            return new_id, updated, prd_md
 
     def get_prd_markdown(self) -> str:
         if not self.copilot_dir:
@@ -1158,26 +1579,41 @@ class WorkspaceSyncManager:
         managed = bool(hb.get("managed", False))
         engine = str(hb.get("engine") or "").strip()
         provider = str(hb.get("provider") or "").strip()
+        analysis_stage = str(hb.get("analysis_stage") or "").strip()
+        dual_pass_mode = str(hb.get("dual_pass_mode") or "").strip()
         if status == "analyzing" and age < 180:
+            if engine == "cli" or analysis_stage == "cli_deep":
+                analyzing_msg = f"{agent_name} · CLI 深度核查中（单段直出精确结果）..."
+            elif analysis_stage == "fast":
+                analyzing_msg = f"{agent_name} · 快检分析中..."
+            elif analysis_stage == "slow":
+                analyzing_msg = f"{agent_name} · 后台深度核验代码行号..."
+            else:
+                analyzing_msg = f"{agent_name} 正在查代码并分析需求..."
             return {
                 "connected": True,
                 "status": "analyzing",
+                "analysis_stage": analysis_stage,
+                "dual_pass_mode": dual_pass_mode,
                 "agent_name": agent_name,
                 "managed": managed,
                 "engine": engine,
                 "provider": provider,
-                "message": f"{agent_name} 正在查代码并分析需求...",
+                "message": analyzing_msg,
                 "age_sec": round(age, 1),
             }
         if status == "listening" and age < 20:
+            suffix = "（CLI 深度模式）" if engine == "cli" else ("（快慢双通道）" if dual_pass_mode == "dual_pass" else "")
             return {
                 "connected": True,
                 "status": "listening",
+                "analysis_stage": analysis_stage,
+                "dual_pass_mode": dual_pass_mode,
                 "agent_name": agent_name,
                 "managed": managed,
                 "engine": engine,
                 "provider": provider,
-                "message": f"{agent_name} 已接入，实时监听中",
+                "message": f"{agent_name} 已接入，实时监听中{suffix}",
                 "age_sec": round(age, 1),
             }
         return {

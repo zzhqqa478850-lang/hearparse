@@ -2,6 +2,16 @@
 
 本项目版本遵循 [Semantic Versioning](https://semver.org/) 规范。
 
+## [1.2.0] - 2026-12-12
+
+### 新增
+- **前端原生 ES Modules 模块化架构与核心 `pytest` 测试基线**：将原单文件 `frontend/index.html` 零构建拆分为 `frontend/css/`（`base.css`、`components.css`、`layout.css`）与 `frontend/js/`（9 个单向无环 ES 模块），服务端显式注册 Windows MIME 类型并启用防缓存静态分发；同步建立 `pytest` + `pytest-asyncio` 自动化测试基线（覆盖路径安全、合并逻辑、增量索引、双通道并发、审定台接口与 IDE 启动器）。
+- **持久化增量代码索引（`repo_index.json`）**：新增 `backend/repo_indexer.py`，在 `.meeting-copilot/repo_index.json` 中按文件 `(mtime_ns, size)` 持久化缓存增量索引，严格遵循 `.gitignore` 与敏感文件屏蔽规则，自动提取 Python / TypeScript / JavaScript / Go / Java / Kotlin / SQL / Prisma / Proto / GraphQL 等语言的核心类、方法、路由接口与数据表符号；500+ 文件仓库二次增量刷新可在 1 秒内完成，支持在设置中查看索引规模并一键重建。
+- **深度自动热词提取与按词屏蔽**：基于增量索引的符号频次与结构权重自动提炼领域类名、核心路由、表名及接口术语作为项目热词，支持在「设置 → 项目工作区」中一键点击 `×` 屏蔽误提取词条或折叠恢复已屏蔽词。
+- **Fast-Slow 双通道异步分析引擎**：API 直连模式下新增双通道流水线——快通道（关闭 Tools、默认复用主模型并支持在高级折叠区配置轻量模型）在 2～4 秒内先推初步预警卡片并标示「快检中…」；慢通道后台并行深度核查真实源码与精确行号，按快检卡片 ID 精准升级为已核验结论。内建 `turn_id` 过时慢任务取消、推理模型 `temperature` 容错、慢任务异常/停录状态收口与用户编辑保护；CLI 模式自动走单段深度核查并显示「CLI 深度核查中」状态提示。
+- **会后交互式 PRD 审定台**：新增宽屏两栏审定台（左侧审定卡片清单 + 右侧实时所见即所得 PRD 预览），支持从停录弹窗主按钮或顶栏随时切换（从窄屏伴随态切入时自动退出窄屏并取消置顶）；支持会议摘要编辑、需求归属人快捷切换（`归我 / 他人 / 待认领`）、追问一键转「已明确需求」或「已否决方案」（已转化追问自动从 PRD 待确认清单去重）、行内编辑（编辑期间不受后台分析推送重绘打断）、二次确认防误删（带 `deleted_fingerprints` 防 AI 复活机制，归档或开新会时自动重置）及单条结论一键复制发群。
+- **一键跳转本地 IDE 精确行号**：新增 `backend/ide_launcher.py` 与 `POST /api/workspace/open-in-ide`，严格限制仅允许打开当前工作区内合法文件（越界路径与符号链接逃逸返回 HTTP 403）；Windows 端优先直调编辑器原生 `.exe`（规避 `cmd.exe` 对空格与中文路径的引号问题），支持自动检测 VS Code / Cursor / Windsurf / PyCharm / IntelliJ IDEA、协议兜底及自定义命令模板；源码标签升级为「预览 + 跳转 IDE」双动作，代码预览抽屉同步新增「在 IDE 中打开」按钮。
+
 ## [1.1.0] - 2026-12-10
 
 ### 新增
