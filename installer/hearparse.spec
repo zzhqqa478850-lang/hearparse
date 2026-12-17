@@ -1,9 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller dual-executable build spec for 听析 (HearParse).
+"""PyInstaller multi-executable build spec for 听析 (HearParse).
 
 Produces a single clean directory (`dist/HearParse/`) containing:
 - `HearParse.exe`      : Windowed GUI desktop app (Edge WebView2 + tray + FastAPI)
 - `hearparse-wait.exe` : Tiny console-subsystem reactive waiter CLI sharing `_internal/`
+- `hearparse-mcp.exe`  : Tiny console-subsystem UTF-8 MCP stdio bridge sharing `_internal/`
 - `_internal/`       : Python runtime, sherpa-onnx + onnxruntime, pyaudiowpatch,
                        pywebview/WebView2 bindings, frontend, icons, VERSION,
                        and optional pre-bundled `bundled_models/sensevoice/` (~226 MB).
@@ -45,6 +46,9 @@ hiddenimports = [
     "backend.workspace_sync",
     "backend.workspace_tools",
     "backend.repo_indexer",
+    "backend.memory_ledger",
+    "backend.mcp_server",
+    "backend.mcp_installer",
     "backend.ide_launcher",
     "backend.ai_runner",
     "backend.telemetry",
@@ -164,7 +168,7 @@ a_gui = Analysis(
     noarchive=False,
 )
 
-# Companion console-subsystem waiter CLI (shares _internal/ via MERGE + single COLLECT)
+# Companion console-subsystem waiter CLI (shares _internal/ via single COLLECT)
 a_wait = Analysis(
     [str(REPO_ROOT / "desktop" / "wait_cli.py")],
     pathex=[str(REPO_ROOT)],
@@ -179,12 +183,28 @@ a_wait = Analysis(
     noarchive=False,
 )
 
+# Companion console-subsystem UTF-8 MCP stdio bridge (shares _internal/ via single COLLECT)
+a_mcp = Analysis(
+    [str(REPO_ROOT / "desktop" / "mcp_cli.py")],
+    pathex=[str(REPO_ROOT)],
+    binaries=[],
+    datas=[],
+    hiddenimports=["backend.mcp_server", "backend.paths", "backend.memory_ledger", "backend.workspace_tools"],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
 # Note: PyInstaller 6 COLLECT automatically deduplicates shared binaries/datas
-# into `_internal/`, so HearParse.exe and hearparse-wait.exe share one runtime cleanly
-# without MERGE() TOC prefix quirks.
+# into `_internal/`, so HearParse.exe, hearparse-wait.exe, and hearparse-mcp.exe
+# share one runtime cleanly without MERGE() TOC prefix quirks.
 
 pyz_gui = PYZ(a_gui.pure, a_gui.zipped_data, cipher=block_cipher)
 pyz_wait = PYZ(a_wait.pure, a_wait.zipped_data, cipher=block_cipher)
+pyz_mcp = PYZ(a_mcp.pure, a_mcp.zipped_data, cipher=block_cipher)
 
 ver_kw = {"version": str(version_file)} if version_file.is_file() else {}
 ico_kw = {"icon": str(icon_ico)} if icon_ico.is_file() else {}
@@ -225,6 +245,22 @@ exe_wait = EXE(
     **ico_kw,
 )
 
+exe_mcp = EXE(
+    pyz_mcp,
+    a_mcp.scripts,
+    [],
+    exclude_binaries=True,
+    name="hearparse-mcp",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    **ico_kw,
+)
+
 out_name = "HearParse-lite" if IS_LITE else "HearParse"
 
 coll = COLLECT(
@@ -234,6 +270,9 @@ coll = COLLECT(
     exe_wait,
     a_wait.binaries,
     a_wait.datas,
+    exe_mcp,
+    a_mcp.binaries,
+    a_mcp.datas,
     strip=False,
     upx=False,
     upx_exclude=[],

@@ -3,7 +3,7 @@
 ;   ISCC.exe /DAppVersion=1.0.0 /DSourceDir=..\dist\HearParse /DOutputDir=..\release /DVariantSuffix= installer\hearparse.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\HearParse"
@@ -64,6 +64,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式 (Create Desktop shor
 Name: "autostart"; Description: "开机自动启动 (Launch at Windows startup)"; GroupDescription: "附加任务 (Additional options):"; Flags: unchecked
 
 [Files]
+; Explicitly verify core & console companion executables exist at installer compile time
+Source: "{#SourceDir}\HearParse.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\hearparse-wait.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\hearparse-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

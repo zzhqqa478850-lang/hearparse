@@ -2,6 +2,17 @@
 
 本项目版本遵循 [Semantic Versioning](https://semver.org/) 规范。
 
+## [1.3.0] - 2026-12-16
+
+### 新增
+- **多仓库联合只读索引（Multi-Repo Joint Context）**：引入主从工作区模型（`workspace_linked_repos` 复用主仓路径归一化口径并防主仓自引用、重复路径、非法字符及重名别名），所有关联只读仓保持**零文件写入**，其增量索引统一持久化在主工作区 `.meeting-copilot/linked_indexes/` 下；支持 `[alias]/path:line` 跨仓路径规范、`repo="*"` 跨仓检索与严格白名单沙箱（非法别名、停用仓、越界路径与符号链接逃逸一律 HTTP 403）；动态按规模分配 Index Summary 字符预算（≤ 12,000 字符）并跨仓加权融合深度自动热词（上限 50 条，受主仓屏蔽表统一控制）；前端设置页新增轻量关联仓列表，实时卡片、审定台芯片与代码预览抽屉同步叠加仓库前缀徽标并支持一键跳转对应仓库本地 IDE。
+- **跨会议轻量历史记忆账本与防幻觉预警**：新增纯 JSON 规则提炼的 `backend/memory_ledger.py`（零向量库、零 Embedding、零额外模型调用），自动从最近 15 场历史归档增量同步已拍板需求与已否决方案至 `.meeting-copilot/memory_ledger.json`，归档与删除归档均实时同步账本；会前按中文二元组、技术标识符、模块名与源码路径词干加权召回 Top 15 条历史结论（≤ 2,000 字符）注入 Fast / Slow / CLI 通道；`normalize_and_merge_analysis` 对模型输出的 `history_ref.archive_id` 执行权威白名单校验与真实日期/标题回填，自动拦截历史引用幻觉；前端冲突卡片叠加「推翻往期拍板 / 否决方案重提」语义微标与只读原结论回溯弹窗。
+- **连续录制时间戳证据链（`offset_sec`）**：结合 `session.json` 持久化累计录制时长 `recorded_duration_sec` 计算相对录制偏移，暂停/恢复或重启续录均连续递增不归零；实时转写流、分析卡片、审定台与 `PRD_draft.md` 统一渲染 `#编号 · mm:ss` 可点击锚点并平滑跳转定位；模拟发言与 v1.2 旧档（`offset_sec` 为 `null`/缺省）无损降级为原 `#编号`，不显示伪造 `00:00`。
+- **本地只读 MCP Server 与 `hearparse-mcp.exe` 伴生桥接**：新增零重依赖 `backend/mcp_server.py`（挂载标准 Streamable HTTP `POST /mcp`）及 `console=True` 控制台伴生程序 `hearparse-mcp.exe`（强制 UTF-8 管道、零非协议 stdout 日志、自动读取 `runtime.json` 发现动态端口、stdin EOF 即刻退出、主程序未运行时返回清晰 JSON-RPC 提示），暴露 5 个只读 MCP Tool（`hearparse_get_context`、`hearparse_get_prd`、`hearparse_list_items`、`hearparse_get_transcript`、`hearparse_search_history`，完整透传关联仓、`[alias]/path:line`、`history_ref` 与 `offset_sec`）及 5 个只读 Resource；内置本地回环限制、`Host`/`Origin` 防 DNS Rebinding 校验、`mcp_enabled` 开关与可选 Bearer Token 鉴权。
+- **本机 AI 客户端一键 MCP 接入与高级手动配置**：新增 `backend/mcp_installer.py` 与 `/api/mcp/clients` 系列管理接口，自动扫描本机已安装的 6 类客户端（Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude Desktop、Claude Code），支持一键无损写入/切换传输/移除接入与打开配置目录定位；打包态默认优先写 Stdio（`hearparse-mcp.exe`，自动适配动态端口与 Token），支持切换 Streamable HTTP，写入前自动备份 `*.hearparse.bak` 并原子替换，遇到损坏 JSON 拒绝强写；针对 DeepSeek Harness `cordis.patch.yml` 采用起止注释标记块无损追加/移除，保留原有注释、`!!js` 表达式与其他插件；手动复制区（通用 JSON / Antigravity `serverUrl` / DeepSeek Harness YAML / Claude Code 命令 / 明文参数卡）收纳至折叠区，并在会后 PRD 审定台工具栏新增「复制为 AI 研发上下文」按钮，服务网页版及无 MCP 客户端。
+- **匿名统计 UI 按需极简收敛**：未配置统计端点（离线版）时设置页自动隐藏统计区域；配置端点后以底部极简小字行呈现开关、重置 ID 与折叠报文示例。
+- **GitHub Actions 自动化 CI 质量门禁**：新增 `.github/workflows/ci.yml`、`scripts/check_frontend_modules.mjs` 与 `scripts/check_spec_consistency.py`，在无声卡/无 GUI 环境下自动执行全量 `pytest`、原生 ES Modules 无环 DAG 静态检查、PyInstaller Spec / Inno Setup / VERSION 一致性校验及公开仓脱敏干跑检查。
+
 ## [1.2.0] - 2026-12-12
 
 ### 新增

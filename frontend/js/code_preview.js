@@ -1,6 +1,28 @@
 /* HearParse · Read-Only Source File Preview Drawer */
-import { $, codePreviewState, escapeHtml, showToast, state, writeClipboard } from "./store.js";
+import { $, codePreviewState, escapeHtml, parseRepoFileRef, showToast, state, writeClipboard } from "./store.js";
 import { api } from "./api.js";
+
+function updateCodeDrawerHeader(fullRef, repoAlias = "", relPath = "") {
+  const parsed = parseRepoFileRef(fullRef);
+  const alias = String(repoAlias || parsed.alias || "").trim();
+  const displayRel = String(relPath || parsed.rel || fullRef || "源码预览");
+  const badge = $("codeDrawerRepoBadge");
+  if (badge) {
+    if (alias) {
+      badge.textContent = alias;
+      badge.title = `关联只读仓库：${alias}`;
+      badge.hidden = false;
+    } else {
+      badge.textContent = "";
+      badge.hidden = true;
+    }
+  }
+  const titleEl = $("codeDrawerTitle");
+  if (titleEl) {
+    titleEl.textContent = displayRel;
+    titleEl.title = fullRef || displayRel;
+  }
+}
 
 /* ───────── Read-Only Source File Preview Drawer ───────── */
 export async function loadCodePreviewSlice(fileRef, startLine = null, endLine = null) {
@@ -29,8 +51,7 @@ export async function loadCodePreviewSlice(fileRef, startLine = null, endLine = 
     codePreviewState.total = res.total_lines || 0;
     const rows = Array.isArray(res.lines) ? res.lines : [];
     codePreviewState.text = rows.map((r) => r.text).join("\n");
-    $("codeDrawerTitle").textContent = codePreviewState.path;
-    $("codeDrawerTitle").title = codePreviewState.path;
+    updateCodeDrawerHeader(codePreviewState.path, res.repo_alias || "", res.rel_path || "");
     if (!rows.length) {
       body.innerHTML = `<div class="code-state-box">（空文件，共 0 行）</div>`;
       foot.textContent = "空文件 · Esc 关闭";
@@ -71,8 +92,7 @@ export function openCodePreview(fileRef) {
   codePreviewState.returnFocus = document.activeElement;
   codePreviewState.rawRef = ref;
   codePreviewState.path = ref;
-  $("codeDrawerTitle").textContent = ref;
-  $("codeDrawerTitle").title = ref;
+  updateCodeDrawerHeader(ref);
   const el = $("codeDrawer");
   el.classList.add("open");
   el.setAttribute("aria-hidden", "false");

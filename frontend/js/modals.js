@@ -128,12 +128,302 @@ export function renderWorkspaceMeta() {
       const rCnt = rm.route_count ?? 0;
       const tCnt = rm.table_count ?? 0;
       const extra = (rCnt || tCnt) ? ` / ${rCnt} 路由 / ${tCnt} 表` : "";
-      rmEl.textContent = `已持久化 · ${fCnt} 文件 / ${sCnt} 符号${extra} · ${kb} KB${tm}`;
+      const lrCnt = Number(rm.linked_repo_count || 0);
+      const repoTag = lrCnt > 0 ? ` · 主仓+${lrCnt} 关联仓` : "";
+      rmEl.textContent = `已持久化${repoTag} · ${fCnt} 文件 / ${sCnt} 符号${extra} · ${kb} KB${tm}`;
     } else {
       rmEl.textContent = "后台增量扫描中…";
     }
   }
+  renderLinkedRepos();
+  renderMemoryLedgerMeta();
   renderIdeSettings();
+}
+
+export function renderMemoryLedgerMeta() {
+  const hasWs = !!state.current_workspace;
+  const chk = $("chkMemoryLedger");
+  const btn = $("btnRebuildMemoryLedger");
+  const metaEl = $("memoryLedgerMeta");
+  const enabled = state.settings ? state.settings.memory_ledger_enabled !== false : true;
+  if (chk) chk.checked = enabled;
+  if (btn) btn.disabled = !hasWs;
+  if (!metaEl) return;
+  if (!hasWs) {
+    metaEl.textContent = "选择工作区后自动从最近 15 场归档提炼";
+    return;
+  }
+  const ml = state.memory_ledger;
+  if (!enabled) {
+    metaEl.textContent = "已关闭跨会议记忆预警（历史归档不受影响）";
+    return;
+  }
+  if (ml && Number(ml.source_archive_count || 0) > 0) {
+    const reqC = Number(ml.requirement_count || 0);
+    const rejC = Number(ml.rejected_count || 0);
+    const tmRaw = ml.updated_at || "";
+    const tm = tmRaw ? ` · ${String(tmRaw).replace(/^\d{4}-\d{2}-\d{2}\s+/, "")}` : "";
+    metaEl.textContent = `已提炼 ${ml.source_archive_count} 场归档 · ${reqC} 条拍板 / ${rejC} 条否决${tm}`;
+  } else {
+    metaEl.textContent = "当前暂无历史归档记录（归档会议后自动增量生成）";
+  }
+}
+
+export async function saveMemoryLedgerSetting() {
+  const chk = $("chkMemoryLedger");
+  const enabled = chk ? Boolean(chk.checked) : true;
+  try {
+    const res = await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ memory_ledger_enabled: enabled }),
+    });
+    if (res.settings) state.settings = res.settings;
+    renderMemoryLedgerMeta();
+    showToast(enabled ? "已开启跨会议历史记忆预警" : "已关闭跨会议历史记忆预警");
+  } catch (e) {
+    showToast("保存记忆设置失败：" + e.message, "err");
+  }
+}
+
+export async function rebuildMemoryLedger() {
+  if (!state.current_workspace) return showToast("请先选择一个项目工作区", "err");
+  const btn = $("btnRebuildMemoryLedger");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/memory/rebuild", { method: "POST" });
+    if (res.memory_ledger) state.memory_ledger = res.memory_ledger;
+    renderMemoryLedgerMeta();
+    showToast("已重新从历史归档提炼项目决策账本");
+  } catch (e) {
+    showToast("重建历史账本失败：" + e.message, "err");
+  } finally {
+    if (btn) btn.disabled = !state.current_workspace;
+  }
+}
+
+export async function openHistoryRefModal(archiveId) {
+  const aid = String(archiveId || "").trim();
+  if (!aid) return;
+  const modal = $("historyRefModal");
+  const titleEl = $("historyRefTitle");
+  const metaEl = $("historyRefMeta");
+  const bodyEl = $("historyRefBody");
+  if (!modal || !bodyEl) return;
+
+  if (titleEl) titleEl.textContent = "历史会议原结论";
+  if (metaEl) metaEl.textContent = `正在加载归档 ${aid}…`;
+  bodyEl.innerHTML = `<div class="code-state-box">正在只读加载历史归档决策…</div>`;
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  setTimeout(() => { const b = $("historyRefCloseBtn"); if (b) b.focus(); }, 40);
+
+  try {
+    const params = new URLSearchParams({ archive_id: aid });
+    const res = await api(`/api/memory/ledger?${params.toString()}`);
+    const detail = res && res.detail;
+    if (!detail) {
+      if (metaEl) metaEl.textContent = `归档 ID：${aid}`;
+      bodyEl.innerHTML = `<div class="code-state-box">未在当前历史决策账本中找到该归档（可能已被删除）。</div>`;
+      return;
+    }
+    if (titleEl) titleEl.textContent = detail.meeting_title || aid;
+    if (metaEl) metaEl.textContent = `${detail.meeting_date || "未知日期"} · 归档 ${detail.archive_id}`;
+    const rej = Array.isArray(detail.rejected) ? detail.rejected : [];
+    const reqs = Array.isArray(detail.requirements) ? detail.requirements : [];
+    const sections = [];
+    if (rej.length) {
+      sections.push(`<div class="hist-detail-sec"><div class="hist-detail-sec-t">已否决方案（${rej.length}）</div>${rej.map((d) =>
+        `<div class="hist-detail-item is-rej">` +
+          `<div class="hist-detail-item-head"><span class="rej-tag">已否决</span><strong>${escapeHtml(d.summary || "")}</strong></div>` +
+          (d.reason ? `<p class="hist-detail-reason">原因：${escapeHtml(d.reason)}</p>` : "") +
+          (d.related_files && d.related_files.length ? hooks.chipsHtml(d.related_files) : "") +
+        `</div>`
+      ).join("")}</div>`);
+    }
+    if (reqs.length) {
+      sections.push(`<div class="hist-detail-sec"><div class="hist-detail-sec-t">已拍板结论（${reqs.length}）</div>${reqs.map((r) =>
+        `<div class="hist-detail-item">` +
+          `<div class="hist-detail-item-head"><span class="pill green" style="font-size:10px">${escapeHtml(r.module || "通用")}</span><strong>${escapeHtml(r.summary || "")}</strong></div>` +
+          (r.reason ? `<p class="hist-detail-reason">备注：${escapeHtml(r.reason)}</p>` : "") +
+          (r.related_files && r.related_files.length ? hooks.chipsHtml(r.related_files) : "") +
+        `</div>`
+      ).join("")}</div>`);
+    }
+    bodyEl.innerHTML = sections.length
+      ? sections.join("")
+      : `<div class="code-state-box">该历史归档暂未记录已拍板需求或已否决方案。</div>`;
+  } catch (e) {
+    bodyEl.innerHTML = `<div class="code-state-box is-err">${escapeHtml(e.message || "加载历史归档失败")}</div>`;
+  }
+}
+
+export function closeHistoryRefModal() {
+  const modal = $("historyRefModal");
+  if (!modal) return;
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden", "true");
+}
+
+export function renderLinkedRepos() {
+  const hasWs = !!state.current_workspace;
+  const list = Array.isArray(state.linked_repos) ? state.linked_repos : [];
+  const enabledCnt = list.filter((r) => r && r.enabled).length;
+
+  const hintEl = $("linkedReposHint");
+  if (hintEl) {
+    hintEl.textContent = hasWs
+      ? `${enabledCnt} / ${list.length} 已启用 · 关联仓零写入`
+      : "请先选择主工作区";
+  }
+  const pathInp = $("linkedRepoPathInput");
+  const aliasInp = $("linkedRepoAliasInput");
+  const btnBrowse = $("btnBrowseLinkedRepo");
+  const btnAdd = $("btnAddLinkedRepo");
+  if (pathInp) pathInp.disabled = !hasWs;
+  if (aliasInp) aliasInp.disabled = !hasWs;
+  if (btnBrowse) btnBrowse.disabled = !hasWs;
+  if (btnAdd) btnAdd.disabled = !hasWs;
+
+  const box = $("linkedReposList");
+  if (!box) return;
+  if (!hasWs) {
+    box.innerHTML = "";
+    return;
+  }
+  if (!list.length) {
+    box.innerHTML = `<div class="lr-empty">暂未绑定关联仓（如前端/微服务/协议仓库），添加后将与主仓联合检索代码与提取热词。</div>`;
+    return;
+  }
+  box.innerHTML = list.map((r) => {
+    const alias = String(r.alias || "");
+    const rpath = String(r.path || "");
+    const enabled = Boolean(r.enabled);
+    const exists = r.exists !== false;
+    const fCnt = Number(r.file_count || 0);
+    let statText = "";
+    let statCls = "lr-stat";
+    if (!exists) {
+      statText = "目录不存在";
+      statCls = "lr-stat is-err";
+    } else if (!enabled) {
+      statText = "已停用";
+      statCls = "lr-stat is-muted";
+    } else if (r.ready) {
+      statText = `${fCnt} 文件`;
+    } else {
+      statText = "待索引";
+    }
+    return `<div class="lr-row${enabled ? "" : " is-disabled"}">` +
+      `<label class="lr-toggle" title="${enabled ? "停用该关联仓库" : "启用该关联仓库"}">` +
+        `<input type="checkbox" data-lr-toggle="${escapeHtml(alias)}"${enabled ? " checked" : ""} />` +
+      `</label>` +
+      `<button class="lr-alias-pill" type="button" data-lr-rename="${escapeHtml(alias)}" title="点击修改别名（引用格式：[${escapeHtml(alias)}]/path）">[${escapeHtml(alias)}]</button>` +
+      `<span class="lr-path mono" title="${escapeHtml(rpath)}">${escapeHtml(rpath)}</span>` +
+      `<span class="${statCls}">${escapeHtml(statText)}</span>` +
+      `<button class="lr-remove-btn" type="button" data-lr-remove="${escapeHtml(alias)}" title="移除关联仓库 ${escapeHtml(alias)}" aria-label="移除关联仓库 ${escapeHtml(alias)}">×</button>` +
+    `</div>`;
+  }).join("");
+}
+
+export async function browseLinkedRepoFolder() {
+  if (!state.current_workspace) return showToast("请先选择主工作区", "err");
+  try {
+    const res = await api("/api/workspace/linked-repos/browse", { method: "POST" });
+    if (res.cancelled || !res.path) return;
+    const pathInp = $("linkedRepoPathInput");
+    const aliasInp = $("linkedRepoAliasInput");
+    if (pathInp) pathInp.value = res.path;
+    if (aliasInp && !aliasInp.value.trim() && res.suggested_alias) {
+      aliasInp.value = res.suggested_alias;
+    }
+    if (aliasInp) aliasInp.focus();
+  } catch (e) {
+    showToast("选择文件夹失败：" + e.message, "err");
+  }
+}
+
+export async function addLinkedRepo() {
+  if (!state.current_workspace) return showToast("请先选择主工作区", "err");
+  const pathInp = $("linkedRepoPathInput");
+  const aliasInp = $("linkedRepoAliasInput");
+  const path = pathInp ? pathInp.value.trim() : "";
+  const alias = aliasInp ? aliasInp.value.trim() : "";
+  if (!path) return showToast("请填写或选择关联仓库目录路径", "err");
+  const btn = $("btnAddLinkedRepo");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/workspace/linked-repos", {
+      method: "POST",
+      body: JSON.stringify({ action: "add", path, alias, enabled: true }),
+    });
+    if (Array.isArray(res.linked_repos)) state.linked_repos = res.linked_repos;
+    if (res.index || res.repo_map) state.repo_map = res.index || res.repo_map;
+    if (res.hotwords) state.hotwords = res.hotwords;
+    if (pathInp) pathInp.value = "";
+    if (aliasInp) aliasInp.value = "";
+    renderWorkspaceMeta();
+    showToast("已添加关联只读仓库并完成增量索引");
+  } catch (e) {
+    showToast("添加关联仓库失败：" + e.message, "err");
+  } finally {
+    if (btn) btn.disabled = !state.current_workspace;
+  }
+}
+
+export async function toggleLinkedRepo(alias, enabled) {
+  if (!state.current_workspace || !alias) return;
+  try {
+    const res = await api("/api/workspace/linked-repos", {
+      method: "POST",
+      body: JSON.stringify({ action: "toggle", alias, enabled: Boolean(enabled) }),
+    });
+    if (Array.isArray(res.linked_repos)) state.linked_repos = res.linked_repos;
+    if (res.index || res.repo_map) state.repo_map = res.index || res.repo_map;
+    if (res.hotwords) state.hotwords = res.hotwords;
+    renderWorkspaceMeta();
+    showToast(enabled ? `已启用关联仓 [${alias}]` : `已停用关联仓 [${alias}]`);
+  } catch (e) {
+    renderLinkedRepos();
+    showToast("更新关联仓状态失败：" + e.message, "err");
+  }
+}
+
+export async function renameLinkedRepo(alias) {
+  if (!state.current_workspace || !alias) return;
+  const next = window.prompt(`修改关联仓 [${alias}] 的简短别名（不支持 / \\ .. [ ]）：`, alias);
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed || trimmed === alias) return;
+  try {
+    const res = await api("/api/workspace/linked-repos", {
+      method: "POST",
+      body: JSON.stringify({ action: "rename", alias, new_alias: trimmed }),
+    });
+    if (Array.isArray(res.linked_repos)) state.linked_repos = res.linked_repos;
+    if (res.index || res.repo_map) state.repo_map = res.index || res.repo_map;
+    if (res.hotwords) state.hotwords = res.hotwords;
+    renderWorkspaceMeta();
+    showToast(`已将别名 [${alias}] 修改为 [${trimmed}]`);
+  } catch (e) {
+    showToast("修改别名失败：" + e.message, "err");
+  }
+}
+
+export async function removeLinkedRepo(alias) {
+  if (!state.current_workspace || !alias) return;
+  try {
+    const res = await api("/api/workspace/linked-repos", {
+      method: "POST",
+      body: JSON.stringify({ action: "remove", alias }),
+    });
+    if (Array.isArray(res.linked_repos)) state.linked_repos = res.linked_repos;
+    if (res.index || res.repo_map) state.repo_map = res.index || res.repo_map;
+    if (res.hotwords) state.hotwords = res.hotwords;
+    renderWorkspaceMeta();
+    showToast(`已移除关联只读仓库 [${alias}]`);
+  } catch (e) {
+    showToast("移除关联仓库失败：" + e.message, "err");
+  }
 }
 
 export function renderIdeSettings() {
@@ -186,12 +476,16 @@ export async function saveIdeSettings() {
 export async function syncWorkspaceMetaFromServer() {
   if (!state.current_workspace) return;
   try {
-    const [hw, rm] = await Promise.all([
+    const [hw, rm, lr, ml] = await Promise.all([
       api("/api/workspace/hotwords"),
       api("/api/index/status"),
+      api("/api/workspace/linked-repos"),
+      api("/api/memory/ledger"),
     ]);
     state.hotwords = hw;
     state.repo_map = rm;
+    if (lr && Array.isArray(lr.linked_repos)) state.linked_repos = lr.linked_repos;
+    if (ml && typeof ml === "object") state.memory_ledger = ml;
     renderWorkspaceMeta();
   } catch (_) {}
 }
@@ -268,6 +562,7 @@ export async function refreshRepoMap() {
     const res = await api("/api/index/rebuild", { method: "POST" });
     if (res.index || res.repo_map) state.repo_map = res.index || res.repo_map;
     if (res.hotwords) state.hotwords = res.hotwords;
+    if (Array.isArray(res.linked_repos)) state.linked_repos = res.linked_repos;
     renderWorkspaceMeta();
     showToast("已全量重建持久化代码索引与自动热词");
   } catch (e) {
@@ -438,7 +733,10 @@ export function switchSettingsTab(tab, animate = true) {
     renderWorkspaceMeta();
     syncWorkspaceMetaFromServer();
   }
-  if (tab === "ai") renderAiSettingsTab();
+  if (tab === "ai") {
+    renderAiSettingsTab();
+    syncMcpConfigFromServer();
+  }
   positionSegThumb($("settingsSeg"), animate);
 }
 
@@ -993,10 +1291,551 @@ export function renderAiSettingsTab() {
     hkHint.textContent = h.message || "托盘右键也可一键点击「应急开会 · 收听+连 AI」。";
   }
   renderTelemetryCard();
+  renderMcpSettingsCard();
+}
+
+let mcpTransportMode = "stdio"; // "stdio" | "http" (manual preview)
+let mcpManualTemplate = "generic"; // "generic" | "antigravity" | "deepseek_harness"
+let mcpInstallTransport = ""; // "" (auto from server default_transport) | "stdio" | "http"
+let mcpConfigCache = null;
+let mcpClientsCache = null;
+let mcpClientsLoading = false;
+let mcpBusyClientId = "";
+let mcpRestartNoticeText = "";
+let mcpRestartNoticeShowVerify = false;
+
+const MCP_QUICK_PROMPTS = {
+  verify: {
+    label: "联通自检",
+    text: "请调用 hearparse 的 MCP 工具，读取当前会议上下文、最新 PRD 摘要和历史归档列表，确认连接正常。",
+  },
+  todo: {
+    label: "我的待办开工",
+    text: "请调用 hearparse 的 MCP 工具，读取本次会议归我负责的拍板需求、关联仓库文件路径和原话时间戳，结合当前工作区代码给出具体实现与改动方案。",
+  },
+  conflicts: {
+    label: "冲突与追问排查",
+    text: "请调用 hearparse 的 MCP 工具，列出本次会议的代码冲突、跨会历史冲突和尚未关闭的待确认追问，结合对应源码行号给我排查与处理建议。",
+  },
+  history: {
+    label: "查历史拍板",
+    text: "请调用 hearparse 的 MCP 工具检索历史会议决策账本，查一下之前关于【请替换为模块/功能关键词】的往期拍板结论与已否决方案。",
+  },
+};
+
+function _resolveMcpViewData() {
+  const origin = (window.location && window.location.origin && !window.location.origin.startsWith("file:"))
+    ? window.location.origin.replace(/\/$/, "")
+    : "http://127.0.0.1:8765";
+  const fallbackUrl = `${origin}/mcp`;
+  const stMcp = state.mcp || {};
+  const cfg = mcpConfigCache || {};
+  const enabled = typeof cfg.enabled === "boolean"
+    ? cfg.enabled
+    : (state.settings ? state.settings.mcp_enabled !== false : stMcp.enabled !== false);
+  const token = typeof cfg.token === "string" ? cfg.token : "";
+  const tokenSet = typeof cfg.token_set === "boolean" ? cfg.token_set : Boolean(token || stMcp.token_set);
+  const endpointUrl = cfg.endpoint_url || fallbackUrl;
+  const stdio = cfg.stdio || stMcp.stdio || { frozen: false, command: "hearparse-mcp.exe", args: [] };
+  const toolsCount = Array.isArray(cfg.tools) ? cfg.tools.length : (stMcp.tools_count || 5);
+  const stdioReady = Boolean(stdio && stdio.frozen && stdio.exe_exists);
+  const defaultTransport = (mcpClientsCache && mcpClientsCache.default_transport)
+    || (stdioReady ? "stdio" : "http");
+  return { enabled, token, tokenSet, endpointUrl, stdio, toolsCount, stdioReady, defaultTransport };
+}
+
+function _yamlQuote(val) {
+  return `'${String(val ?? "").replace(/'/g, "''")}'`;
+}
+
+function _buildManualMcpSnippet(tpl = mcpManualTemplate, mode = mcpTransportMode) {
+  const { endpointUrl, token, stdio } = _resolveMcpViewData();
+  const cmd = stdio.command || "hearparse-mcp.exe";
+  const args = Array.isArray(stdio.args) ? [...stdio.args] : [];
+
+  if (tpl === "deepseek_harness") {
+    const lines = [
+      "- insert:",
+      "    - id: mcp-hearparse",
+      "      name: '@deepseek-ai/dsh-mcp-client'",
+      "      config:",
+      "        serverName: hearparse",
+    ];
+    if (mode === "stdio") {
+      lines.push("        transport: stdio");
+      lines.push(`        command: ${_yamlQuote(cmd)}`);
+      if (args.length) {
+        lines.push("        args:");
+        args.forEach((a) => lines.push(`          - ${_yamlQuote(a)}`));
+      } else {
+        lines.push("        args: []");
+      }
+      if (token) {
+        lines.push("        env:");
+        lines.push(`          HEARPARSE_MCP_TOKEN: ${_yamlQuote(token)}`);
+      }
+    } else {
+      lines.push("        transport: streamable-http");
+      lines.push(`        url: ${_yamlQuote(endpointUrl)}`);
+      if (token) {
+        lines.push("        headers:");
+        lines.push(`          Authorization: ${_yamlQuote(`Bearer ${token}`)}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  if (mode === "stdio") {
+    const entry = { command: cmd, args };
+    if (token) entry.env = { HEARPARSE_MCP_TOKEN: token };
+    return JSON.stringify({ mcpServers: { hearparse: entry } }, null, 2);
+  }
+
+  const urlKey = tpl === "antigravity" ? "serverUrl" : "url";
+  const entry = { [urlKey]: endpointUrl };
+  if (token) {
+    entry.headers = { Authorization: `Bearer ${token}` };
+  }
+  return JSON.stringify({ mcpServers: { hearparse: entry } }, null, 2);
+}
+
+function _buildClaudeCodeMcpCmd(mode = mcpTransportMode) {
+  const { endpointUrl, token, stdio } = _resolveMcpViewData();
+  if (mode === "stdio") {
+    const cmd = stdio.command || "hearparse-mcp.exe";
+    const args = Array.isArray(stdio.args) ? stdio.args : [];
+    const envPart = token ? ` -e HEARPARSE_MCP_TOKEN="${token}"` : "";
+    const cmdTail = [cmd, ...args].map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ");
+    return `claude mcp add -s user --transport stdio${envPart} hearparse -- ${cmdTail}`;
+  }
+  if (token) {
+    return `claude mcp add -s user --transport http --header "Authorization: Bearer ${token}" hearparse ${endpointUrl}`;
+  }
+  return `claude mcp add -s user --transport http hearparse ${endpointUrl}`;
+}
+
+export async function refreshMcpClients(showFeedback = false) {
+  const btn = $("btnRefreshMcpClients");
+  mcpClientsLoading = true;
+  if (btn) btn.disabled = true;
+  renderMcpClientsList();
+  try {
+    const res = await api("/api/mcp/clients");
+    if (res && typeof res === "object") {
+      mcpClientsCache = res;
+      if (!mcpInstallTransport) {
+        mcpInstallTransport = res.default_transport === "stdio" ? "stdio" : "http";
+        mcpTransportMode = mcpInstallTransport;
+      }
+      if (showFeedback) {
+        const installedCount = (res.clients || []).filter((c) => c.installed).length;
+        const cfgCount = (res.clients || []).filter((c) => c.configured).length;
+        showToast(`扫描完成：检测到 ${installedCount} 个客户端，已接入 ${cfgCount} 个`);
+      }
+    }
+  } catch (e) {
+    if (showFeedback) showToast("扫描客户端失败：" + e.message, "err");
+  } finally {
+    mcpClientsLoading = false;
+    if (btn) btn.disabled = false;
+    renderMcpSettingsCard();
+  }
+}
+
+export async function syncMcpConfigFromServer() {
+  try {
+    const [cfgRes, clientsRes] = await Promise.all([
+      api("/api/mcp/config").catch(() => null),
+      api("/api/mcp/clients").catch(() => null),
+    ]);
+    if (cfgRes && typeof cfgRes === "object") {
+      mcpConfigCache = cfgRes;
+      state.mcp = {
+        enabled: Boolean(cfgRes.enabled),
+        token_set: Boolean(cfgRes.token_set),
+        stdio: cfgRes.stdio,
+        tools_count: Array.isArray(cfgRes.tools) ? cfgRes.tools.length : 5,
+      };
+    }
+    if (clientsRes && typeof clientsRes === "object") {
+      mcpClientsCache = clientsRes;
+      if (!mcpInstallTransport) {
+        mcpInstallTransport = clientsRes.default_transport === "stdio" ? "stdio" : "http";
+        mcpTransportMode = mcpInstallTransport;
+      }
+    }
+    renderMcpSettingsCard();
+  } catch (_) {}
+}
+
+export function renderMcpClientsList() {
+  const listEl = $("mcpClientsList");
+  if (!listEl) return;
+  const info = _resolveMcpViewData();
+  const activeTransport = mcpInstallTransport || info.defaultTransport;
+
+  const noticeEl = $("mcpRestartNotice");
+  if (noticeEl) {
+    noticeEl.hidden = !mcpRestartNoticeText;
+    if (mcpRestartNoticeText) {
+      const verifyBtn = mcpRestartNoticeShowVerify
+        ? `<button class="btn btn-sm" type="button" data-mcp-prompt="verify" style="flex:none"><svg class="i"><use href="#i-copy"/></svg>复制联通测试提示词</button>`
+        : "";
+      noticeEl.innerHTML = `<span class="mcp-restart-text">${escapeHtml(mcpRestartNoticeText)}</span>${verifyBtn}`;
+    } else {
+      noticeEl.innerHTML = "";
+    }
+  }
+
+  const rawClients = mcpClientsCache && Array.isArray(mcpClientsCache.clients) ? mcpClientsCache.clients : null;
+  if (!rawClients) {
+    listEl.innerHTML = `<div class="hint">${mcpClientsLoading ? "正在扫描本机已安装的 AI 客户端…" : "尚未扫描客户端，点击右上角「重新扫描」检测。"}</div>`;
+    return;
+  }
+
+  // Show detected or already-configured clients first, preserving canonical order inside each group
+  const ordered = [
+    ...rawClients.filter((c) => c.installed || c.configured),
+    ...rawClients.filter((c) => !c.installed && !c.configured),
+  ];
+
+  listEl.innerHTML = ordered.map((c) => {
+    const cid = escapeHtml(c.id);
+    const busy = mcpBusyClientId === c.id;
+    const isStdioOnly = Array.isArray(c.supported_transports)
+      && c.supported_transports.length === 1
+      && c.supported_transports[0] === "stdio";
+    const effTransport = isStdioOnly ? "stdio" : activeTransport;
+    const trLabel = effTransport === "stdio" ? "Stdio" : "HTTP";
+    const curTrLabel = c.configured_transport === "stdio"
+      ? "Stdio"
+      : (c.configured_transport === "http" ? "HTTP" : "");
+
+    let pillHtml = `<span class="pill neutral" style="font-size:10px">未检测到</span>`;
+    if (c.config_error) {
+      pillHtml = `<span class="pill live" style="font-size:10px">配置损坏</span>`;
+    } else if (c.configured) {
+      pillHtml = `<span class="pill green" style="font-size:10px">已接入${curTrLabel ? ` · ${curTrLabel}` : ""}</span>`;
+    } else if (c.installed) {
+      pillHtml = `<span class="pill azure" style="font-size:10px">已检测到</span>`;
+    }
+
+    const cliMissing = c.id === "claude_code" && !c.installed;
+    const primaryLabel = busy
+      ? "处理中…"
+      : (c.configured
+        ? (curTrLabel && curTrLabel !== trLabel ? `切换为 ${trLabel}` : "更新接入")
+        : (c.installed ? "一键接入" : "写入配置"));
+    const primaryCls = c.configured ? "btn btn-sm" : (c.installed ? "btn btn-sm btn-dark" : "btn btn-sm");
+    const primaryDisabled = busy || cliMissing || Boolean(c.config_error);
+    const primaryTitle = cliMissing
+      ? "未检测到 claude 命令行工具"
+      : (c.config_error
+        ? "配置文件损坏，请先打开目录修复后再接入"
+        : `按 ${trLabel} 模式写入 ${c.name} 配置`);
+
+    const canReveal = Boolean(c.config_exists || c.installed);
+    const dimCls = (!c.installed && !c.configured) ? " is-miss" : "";
+    const extraHint = isStdioOnly ? ` <span class="mcp-client-tag">仅 Stdio</span>` : "";
+
+    return `<div class="mcp-client-row${dimCls}">
+      <div class="mcp-client-main">
+        <div class="mcp-client-head">
+          <span class="mcp-client-name">${escapeHtml(c.name)}</span>
+          ${pillHtml}${extraHint}
+        </div>
+        <div class="mcp-client-path mono" title="${escapeHtml(c.config_path || "")}">${escapeHtml(c.config_path || "")}</div>
+        ${c.config_error ? `<div class="mcp-client-err">${escapeHtml(c.config_error)}</div>` : ""}
+      </div>
+      <div class="mcp-client-ops">
+        <button class="${primaryCls}" type="button" data-mcp-install="${cid}" title="${escapeHtml(primaryTitle)}" ${primaryDisabled ? "disabled" : ""}>${escapeHtml(primaryLabel)}</button>
+        ${c.configured ? `<button class="btn btn-sm btn-danger-ghost" type="button" data-mcp-uninstall="${cid}" ${busy ? "disabled" : ""}>移除</button>` : ""}
+        <button class="btn btn-icon mcp-reveal-btn" type="button" data-mcp-reveal="${cid}" title="在资源管理器中定位配置文件/目录" ${!canReveal ? "disabled" : ""} aria-label="定位 ${escapeHtml(c.name)} 配置目录"><svg class="i"><use href="#i-folder"/></svg></button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+export function renderMcpSettingsCard() {
+  const info = _resolveMcpViewData();
+  const activeInstallMode = mcpInstallTransport || info.defaultTransport;
+
+  const chk = $("chkMcpEnabled");
+  if (chk) chk.checked = info.enabled;
+
+  const pill = $("mcpStatusPill");
+  if (pill) {
+    pill.textContent = info.enabled ? `已开启 · ${info.toolsCount} 个只读工具` : "已关闭";
+    pill.className = `pill ${info.enabled ? "green" : "neutral"}`;
+  }
+
+  const authHint = $("mcpAuthHint");
+  const btnClearTok = $("btnClearMcpToken");
+  if (authHint) {
+    authHint.textContent = info.tokenSet
+      ? "鉴权：已开启 Bearer Token 保护（一键写入与手动模板已自动带入）"
+      : "鉴权：免密本机回环（可选启用 Bearer Token 加强隔离）";
+  }
+  if (btnClearTok) btnClearTok.hidden = !info.tokenSet;
+
+  const btnInstStdio = $("btnMcpInstallStdio");
+  const btnInstHttp = $("btnMcpInstallHttp");
+  if (btnInstStdio) {
+    btnInstStdio.classList.toggle("is-active", activeInstallMode === "stdio");
+    btnInstStdio.textContent = info.stdioReady ? "Stdio 推荐" : "Stdio";
+  }
+  if (btnInstHttp) {
+    btnInstHttp.classList.toggle("is-active", activeInstallMode === "http");
+    btnInstHttp.textContent = info.stdioReady ? "HTTP" : "HTTP 推荐";
+  }
+
+  const policyHint = $("mcpInstallPolicyHint");
+  if (policyHint) {
+    policyHint.innerHTML = info.stdioReady
+      ? "打包态默认 <strong>Stdio（hearparse-mcp.exe）</strong>，自动适配动态端口与 Token；写入前自动备份 <code>*.hearparse.bak</code>，写入后重启对应客户端生效。"
+      : "源码运行态默认 <strong>Streamable HTTP</strong>（可切换 Stdio）；写入前自动备份 <code>*.hearparse.bak</code>，写入后重启对应客户端生效。";
+  }
+
+  renderMcpClientsList();
+
+  // Advanced manual templates
+  const tplButtons = {
+    generic: $("btnMcpTplGeneric"),
+    antigravity: $("btnMcpTplAntigravity"),
+    deepseek_harness: $("btnMcpTplDsh"),
+  };
+  Object.entries(tplButtons).forEach(([k, el]) => {
+    if (el) el.classList.toggle("is-active", mcpManualTemplate === k);
+  });
+
+  const btnHttp = $("btnMcpModeHttp");
+  const btnStdio = $("btnMcpModeStdio");
+  if (btnHttp) btnHttp.classList.toggle("is-active", mcpTransportMode === "http");
+  if (btnStdio) btnStdio.classList.toggle("is-active", mcpTransportMode === "stdio");
+
+  const manualHint = $("mcpManualHint");
+  if (manualHint) {
+    if (mcpManualTemplate === "antigravity") {
+      manualHint.textContent = "Antigravity 配置文件：~/.gemini/config/mcp_config.json（HTTP 字段为 serverUrl）。";
+    } else if (mcpManualTemplate === "deepseek_harness") {
+      manualHint.textContent = "DeepSeek Harness 配置：追加到 ~/.dsh/cordis.patch.yml（或 profiles/desktop/cordis.patch.yml）。";
+    } else {
+      manualHint.textContent = "适用于 Cursor / Cherry Studio / Trae / Cline 等标准 mcpServers JSON 客户端。";
+    }
+  }
+
+  const jsonPre = $("mcpJsonPreview");
+  if (jsonPre) jsonPre.textContent = _buildManualMcpSnippet(mcpManualTemplate, mcpTransportMode);
+
+  const claudePre = $("mcpClaudeCmdPreview");
+  if (claudePre) claudePre.textContent = _buildClaudeCodeMcpCmd(mcpTransportMode);
+
+  const plainUrl = $("mcpPlainUrl");
+  if (plainUrl) plainUrl.textContent = info.endpointUrl;
+
+  const plainStdio = $("mcpPlainStdio");
+  if (plainStdio) {
+    const argsStr = Array.isArray(info.stdio.args) && info.stdio.args.length ? ` ${info.stdio.args.join(" ")}` : "";
+    plainStdio.textContent = `${info.stdio.command || "hearparse-mcp.exe"}${argsStr}`;
+  }
+
+  const plainTok = $("mcpPlainToken");
+  const btnCopyTok = $("btnCopyMcpToken");
+  if (plainTok) {
+    plainTok.textContent = info.token
+      ? info.token
+      : (info.tokenSet ? "已启用（加载中…）" : "未启用（本机免密）");
+  }
+  if (btnCopyTok) btnCopyTok.disabled = !info.token;
+}
+
+export function setMcpInstallTransport(mode) {
+  mcpInstallTransport = mode === "http" ? "http" : "stdio";
+  mcpTransportMode = mcpInstallTransport;
+  renderMcpSettingsCard();
+}
+
+export function setMcpManualTemplate(tpl) {
+  if (tpl === "antigravity" || tpl === "deepseek_harness" || tpl === "generic") {
+    mcpManualTemplate = tpl;
+  } else {
+    mcpManualTemplate = "generic";
+  }
+  renderMcpSettingsCard();
+}
+
+export function setMcpTransportMode(mode) {
+  mcpTransportMode = mode === "http" ? "http" : "stdio";
+  renderMcpSettingsCard();
+}
+
+export async function installMcpClientAction(clientId) {
+  const cid = String(clientId || "").trim();
+  if (!cid || mcpBusyClientId) return;
+  const info = _resolveMcpViewData();
+  const row = (mcpClientsCache && Array.isArray(mcpClientsCache.clients))
+    ? mcpClientsCache.clients.find((c) => c.id === cid)
+    : null;
+  const isStdioOnly = row && Array.isArray(row.supported_transports)
+    && row.supported_transports.length === 1
+    && row.supported_transports[0] === "stdio";
+  const transport = isStdioOnly ? "stdio" : (mcpInstallTransport || info.defaultTransport);
+
+  mcpBusyClientId = cid;
+  renderMcpClientsList();
+  try {
+    const res = await api(`/api/mcp/clients/${encodeURIComponent(cid)}/install`, {
+      method: "POST",
+      body: JSON.stringify({ transport }),
+    });
+    if (res && Array.isArray(res.clients)) {
+      mcpClientsCache = { ...(mcpClientsCache || {}), clients: res.clients };
+    }
+    const bakNote = res.backup_path ? "（原文件已备份为 .hearparse.bak）" : "";
+    mcpRestartNoticeText = `${res.restart_hint || `已写入 ${res.client_name || cid} 配置，请重启客户端生效。`}${bakNote}`;
+    mcpRestartNoticeShowVerify = true;
+    showToast(`${res.client_name || cid} 已写入（${String(res.transport || transport).toUpperCase()}），请重启客户端生效`);
+  } catch (e) {
+    showToast("一键接入失败：" + e.message, "err");
+  } finally {
+    mcpBusyClientId = "";
+    renderMcpSettingsCard();
+  }
+}
+
+export async function uninstallMcpClientAction(clientId) {
+  const cid = String(clientId || "").trim();
+  if (!cid || mcpBusyClientId) return;
+  mcpBusyClientId = cid;
+  renderMcpClientsList();
+  try {
+    const res = await api(`/api/mcp/clients/${encodeURIComponent(cid)}/uninstall`, {
+      method: "POST",
+    });
+    if (res && Array.isArray(res.clients)) {
+      mcpClientsCache = { ...(mcpClientsCache || {}), clients: res.clients };
+    }
+    mcpRestartNoticeText = res.message || `已从 ${res.client_name || cid} 移除 hearparse 接入。`;
+    mcpRestartNoticeShowVerify = false;
+    showToast(res.removed ? `已移除 ${res.client_name || cid} 的 hearparse 接入` : (res.message || "无需移除"));
+  } catch (e) {
+    showToast("移除接入失败：" + e.message, "err");
+  } finally {
+    mcpBusyClientId = "";
+    renderMcpSettingsCard();
+  }
+}
+
+export async function copyMcpQuickPrompt(promptKey) {
+  const key = String(promptKey || "verify").trim();
+  const item = MCP_QUICK_PROMPTS[key] || MCP_QUICK_PROMPTS.verify;
+  await writeClipboard(item.text);
+  showToast(`已复制「${item.label}」提示词，重启 AI 客户端后直接粘贴发送`);
+}
+
+export async function revealMcpClientAction(clientId) {
+  const cid = String(clientId || "").trim();
+  if (!cid) return;
+  try {
+    const res = await api(`/api/mcp/clients/${encodeURIComponent(cid)}/reveal`, {
+      method: "POST",
+    });
+    showToast(`已定位：${res.revealed_path || ""}`);
+  } catch (e) {
+    showToast("无法定位配置目录：" + e.message, "err");
+  }
+}
+
+export async function toggleMcpEnabled() {
+  const chk = $("chkMcpEnabled");
+  const enabled = chk ? Boolean(chk.checked) : true;
+  try {
+    const res = await api("/api/mcp/config", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+    mcpConfigCache = res;
+    if (res.settings) state.settings = res.settings;
+    renderMcpSettingsCard();
+    showToast(enabled ? "已开启本地只读 MCP Server" : "已关闭本地 MCP Server");
+  } catch (e) {
+    renderMcpSettingsCard();
+    showToast("切换 MCP 状态失败：" + e.message, "err");
+  }
+}
+
+export async function generateMcpToken() {
+  try {
+    const res = await api("/api/mcp/config", {
+      method: "POST",
+      body: JSON.stringify({ action: "generate_token" }),
+    });
+    mcpConfigCache = res;
+    if (res.settings) state.settings = res.settings;
+    renderMcpSettingsCard();
+    showToast("已生成新的 MCP Bearer Token，请为已接入客户端点击「更新接入」");
+  } catch (e) {
+    showToast("生成 Token 失败：" + e.message, "err");
+  }
+}
+
+export async function clearMcpToken() {
+  try {
+    const res = await api("/api/mcp/config", {
+      method: "POST",
+      body: JSON.stringify({ action: "clear_token" }),
+    });
+    mcpConfigCache = res;
+    if (res.settings) state.settings = res.settings;
+    renderMcpSettingsCard();
+    showToast("已清除 MCP Token，恢复为本机回环免密接入");
+  } catch (e) {
+    showToast("清除 Token 失败：" + e.message, "err");
+  }
+}
+
+export async function copyMcpUniversalJson() {
+  const txt = _buildManualMcpSnippet(mcpManualTemplate, mcpTransportMode);
+  await writeClipboard(txt);
+  const nameMap = {
+    generic: "通用 MCP JSON",
+    antigravity: "Antigravity MCP JSON",
+    deepseek_harness: "DeepSeek Harness YAML",
+  };
+  showToast(`已复制 ${nameMap[mcpManualTemplate] || "MCP"}（${mcpTransportMode === "stdio" ? "Stdio" : "HTTP"}）`);
+}
+
+export async function copyMcpClaudeCmd() {
+  const cmd = _buildClaudeCodeMcpCmd(mcpTransportMode);
+  await writeClipboard(cmd);
+  showToast("已复制 Claude Code 接入命令");
+}
+
+export async function copyMcpPlainField(field) {
+  const info = _resolveMcpViewData();
+  if (field === "url") {
+    await writeClipboard(info.endpointUrl);
+    showToast("已复制 MCP HTTP 端点 URL");
+    return;
+  }
+  if (field === "stdio") {
+    const argsStr = Array.isArray(info.stdio.args) && info.stdio.args.length ? ` ${info.stdio.args.join(" ")}` : "";
+    await writeClipboard(`${info.stdio.command || "hearparse-mcp.exe"}${argsStr}`);
+    showToast("已复制 Stdio 桥接路径");
+    return;
+  }
+  if (field === "token") {
+    if (!info.token) return showToast("当前未启用 Bearer Token", "err");
+    await writeClipboard(info.token);
+    showToast("已复制 Bearer Token");
+  }
 }
 
 export function renderTelemetryCard() {
   const t = state.telemetry || {};
+  const row = $("telemetryCompactRow");
+  const configured = Boolean(t.configured);
+  if (row) row.hidden = !configured;
   const chk = $("chkTelemetry");
   if (chk) chk.checked = t.enabled !== false && (!state.settings || state.settings.telemetry_enabled !== false);
   const stEl = $("telemetryStatusText");

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import mimetypes
 import os
 import queue
+import secrets
 import sys
 import threading
 import time
@@ -12,8 +14,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -29,6 +31,18 @@ from backend.asr_engine import ASREngine, ensure_silero_vad_model, find_silero_v
 from backend.audio_capture import AudioCaptureManager, SpeechSegment
 from backend.extensions import load_optional_extensions
 from backend.ide_launcher import detect_installed_ides, open_file_in_ide
+from backend.mcp_installer import (
+    install_mcp_client,
+    reveal_mcp_client_config,
+    scan_mcp_clients,
+    uninstall_mcp_client,
+)
+from backend.mcp_server import (
+    MCP_TOOLS,
+    get_mcp_stdio_command_info,
+    handle_mcp_jsonrpc,
+    validate_mcp_request_security,
+)
 from backend.telemetry import TelemetryClient
 from backend.paths import (
     APP_DISPLAY_NAME,
@@ -46,7 +60,7 @@ from backend.paths import (
     is_newer_version,
 )
 from backend.workspace_sync import WorkspaceSyncManager
-from backend.workspace_tools import read_file_structured
+from backend.workspace_tools import read_file_structured, sanitize_repo_alias
 
 logging.basicConfig(
     level=logging.INFO,
@@ -422,6 +436,10 @@ async def lifespan(app: FastAPI):
         _worker_stop.set()
         audio_mgr.stop()
         try:
+            workspace_mgr.mark_recording_stopped()
+        except Exception:
+            pass
+        try:
             await telemetry_mgr.shutdown()
         except Exception:
             pass
@@ -483,6 +501,8 @@ class SettingsReq(BaseModel):
     ai_api_fast_model: Optional[str] = None
     ai_api_enable_tools: Optional[bool] = None
     ai_dual_pass_enabled: Optional[bool] = None
+    memory_ledger_enabled: Optional[bool] = None
+    mcp_enabled: Optional[bool] = None
     preferred_ide: Optional[str] = None
     custom_ide_cmd: Optional[str] = None
     quick_hotkey: Optional[str] = None
@@ -496,6 +516,21 @@ class HotwordsUpdateReq(BaseModel):
     muted: Optional[Any] = None
     mute_term: Optional[str] = None
     unmute_term: Optional[str] = None
+
+
+class LinkedRepoItemReq(BaseModel):
+    alias: str = ""
+    path: str
+    enabled: bool = True
+
+
+class LinkedReposUpdateReq(BaseModel):
+    action: Optional[str] = None  # "add" | "toggle" | "rename" | "remove" | "replace"
+    path: Optional[str] = None
+    alias: Optional[str] = None
+    new_alias: Optional[str] = None
+    enabled: Optional[bool] = None
+    repos: Optional[List[LinkedRepoItemReq]] = None
 
 
 class UpdateDismissReq(BaseModel):
@@ -527,6 +562,8 @@ class AIConfigReq(BaseModel):
     ai_api_fast_model: Optional[str] = None
     ai_api_enable_tools: Optional[bool] = None
     ai_dual_pass_enabled: Optional[bool] = None
+    memory_ledger_enabled: Optional[bool] = None
+    mcp_enabled: Optional[bool] = None
     preferred_ide: Optional[str] = None
     custom_ide_cmd: Optional[str] = None
     quick_hotkey: Optional[str] = None
@@ -590,8 +627,19 @@ class QuestionConvertReq(BaseModel):
 
 class OpenInIdeReq(BaseModel):
     path: str
+    repo: Optional[str] = None
     line: Optional[int] = None
     column: Optional[int] = None
+
+
+class McpConfigReq(BaseModel):
+    enabled: Optional[bool] = None
+    action: Optional[str] = None  # "generate_token" | "clear_token" | "save"
+    token: Optional[str] = None
+
+
+class McpClientInstallReq(BaseModel):
+    transport: Optional[str] = None  # "stdio" | "http" | None (auto default)
 
 
 @app.get("/")
@@ -716,6 +764,12 @@ async def get_state():
     state["hotkey"] = get_hotkey_status()
     state["installed_ides"] = await asyncio.to_thread(detect_installed_ides)
     state["telemetry"] = telemetry_mgr.get_status(ai_engine=_current_ai_engine_tag())
+    state["mcp"] = {
+        "enabled": bool(workspace_mgr.config.get("mcp_enabled", True)),
+        "token_set": bool(str(workspace_mgr.config.get("mcp_auth_token", "") or "").strip()),
+        "stdio": get_mcp_stdio_command_info(),
+        "tools_count": len(MCP_TOOLS),
+    }
     state["app"] = {
         "name": APP_NAME,
         "display_name": APP_DISPLAY_NAME,
@@ -831,12 +885,172 @@ async def get_index_status(sync: bool = False):
     return workspace_mgr.get_index_status(allow_sync=False)
 
 
+@app.get("/api/workspace/linked-repos")
+async def get_workspace_linked_repos():
+    if not workspace_mgr.current_workspace:
+        return {"workspace": "", "linked_repos": [], "index": workspace_mgr.get_repo_map_status()}
+    return {
+        "workspace": str(workspace_mgr.current_workspace),
+        "linked_repos": workspace_mgr.get_linked_repos_with_status(),
+        "index": workspace_mgr.get_repo_map_status(),
+    }
+
+
+@app.post("/api/workspace/linked-repos/browse")
+async def browse_linked_repo_folder():
+    """Opens a native OS folder picker to select an associated read-only repository without switching main workspace."""
+    initial = workspace_mgr.config.get("current_workspace") or str(Path.home())
+
+    def _pick_folder() -> str:
+        if _custom_folder_picker is not None:
+            return _custom_folder_picker(initial) or ""
+
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        folder = filedialog.askdirectory(title="选择要关联的只读代码仓库目录", initialdir=initial)
+        root.destroy()
+        return folder or ""
+
+    try:
+        selected = await asyncio.to_thread(_pick_folder)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"打开文件夹选择器失败: {exc}")
+
+    if not selected:
+        return {"cancelled": True, "path": "", "suggested_alias": ""}
+
+    p = Path(selected).expanduser().resolve()
+    return {
+        "cancelled": False,
+        "path": str(p),
+        "suggested_alias": sanitize_repo_alias(p.name),
+    }
+
+
+@app.post("/api/workspace/linked-repos")
+async def update_workspace_linked_repos(req: LinkedReposUpdateReq):
+    if not workspace_mgr.current_workspace:
+        raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
+
+    action = str(req.action or "").strip().lower()
+    if not action:
+        if req.repos is not None:
+            action = "replace"
+        elif req.path:
+            action = "add"
+        elif req.alias and req.new_alias is not None:
+            action = "rename"
+        elif req.alias and req.enabled is not None:
+            action = "toggle"
+        else:
+            raise HTTPException(status_code=400, detail="请指定有效的关联仓库操作（add / toggle / rename / remove / replace）")
+
+    try:
+        if action == "add":
+            if not req.path:
+                raise ValueError("关联仓库路径不能为空")
+            workspace_mgr.add_linked_repo(
+                req.path,
+                alias=str(req.alias or ""),
+                enabled=True if req.enabled is None else bool(req.enabled),
+            )
+        elif action == "toggle":
+            if not req.alias or req.enabled is None:
+                raise ValueError("切换启用状态需要提供 alias 与 enabled")
+            workspace_mgr.toggle_linked_repo(req.alias, bool(req.enabled))
+        elif action == "rename":
+            if not req.alias or not req.new_alias:
+                raise ValueError("修改别名需要提供 alias 与 new_alias")
+            workspace_mgr.rename_linked_repo(req.alias, req.new_alias)
+        elif action == "remove":
+            if not req.alias:
+                raise ValueError("移除关联仓库需要提供 alias")
+            workspace_mgr.remove_linked_repo(req.alias)
+        elif action == "replace":
+            raw_items = [item.model_dump() for item in (req.repos or [])]
+            workspace_mgr.set_linked_repos(raw_items, require_existing=True)
+        else:
+            raise ValueError(f"不支持的关联仓库操作: {action}")
+
+        index_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index, force_rebuild=False)
+        linked_statuses = workspace_mgr.get_linked_repos_with_status()
+        await broadcast({
+            "type": "repo_map_updated",
+            "repo_map": index_meta,
+            "index": index_meta,
+            "hotwords": hw,
+            "linked_repos": linked_statuses,
+        })
+        return {
+            "ok": True,
+            "workspace": str(workspace_mgr.current_workspace),
+            "linked_repos": linked_statuses,
+            "index": index_meta,
+            "repo_map": index_meta,
+            "hotwords": hw,
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/memory/ledger")
+async def get_memory_ledger(archive_id: Optional[str] = None, sync: bool = False):
+    if not workspace_mgr.current_workspace:
+        return {
+            "enabled": bool(workspace_mgr.config.get("memory_ledger_enabled", True)),
+            "schema_version": 1,
+            "updated_at": "",
+            "source_archive_count": 0,
+            "decision_count": 0,
+            "requirement_count": 0,
+            "rejected_count": 0,
+            "archives": [],
+            "decisions": [],
+            **({"archive_id": archive_id, "detail": None} if archive_id else {}),
+        }
+    return await asyncio.to_thread(
+        workspace_mgr.get_memory_ledger_view,
+        archive_id=archive_id,
+        auto_sync=bool(sync or archive_id),
+    )
+
+
+@app.post("/api/memory/rebuild")
+async def rebuild_memory_ledger():
+    try:
+        view = await asyncio.to_thread(workspace_mgr.rebuild_memory_ledger)
+        status = workspace_mgr.get_memory_ledger_status()
+        await broadcast({"type": "memory_ledger_updated", "memory_ledger": status})
+        return {"ok": True, "memory_ledger": status, "ledger": view}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/index/rebuild")
 async def rebuild_workspace_index():
     try:
         index_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index, force_rebuild=True)
-        await broadcast({"type": "repo_map_updated", "repo_map": index_meta, "index": index_meta, "hotwords": hw})
-        return {"ok": True, "index": index_meta, "repo_map": index_meta, "hotwords": hw}
+        linked_statuses = workspace_mgr.get_linked_repos_with_status()
+        await broadcast({
+            "type": "repo_map_updated",
+            "repo_map": index_meta,
+            "index": index_meta,
+            "hotwords": hw,
+            "linked_repos": linked_statuses,
+        })
+        return {
+            "ok": True,
+            "index": index_meta,
+            "repo_map": index_meta,
+            "hotwords": hw,
+            "linked_repos": linked_statuses,
+        }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -857,8 +1071,21 @@ async def get_workspace_repo_map(include_text: bool = False):
 async def refresh_workspace_repo_map():
     try:
         repo_map_meta, hw = await asyncio.to_thread(workspace_mgr.refresh_workspace_index, force_rebuild=True)
-        await broadcast({"type": "repo_map_updated", "repo_map": repo_map_meta, "index": repo_map_meta, "hotwords": hw})
-        return {"ok": True, "repo_map": repo_map_meta, "index": repo_map_meta, "hotwords": hw}
+        linked_statuses = workspace_mgr.get_linked_repos_with_status()
+        await broadcast({
+            "type": "repo_map_updated",
+            "repo_map": repo_map_meta,
+            "index": repo_map_meta,
+            "hotwords": hw,
+            "linked_repos": linked_statuses,
+        })
+        return {
+            "ok": True,
+            "repo_map": repo_map_meta,
+            "index": repo_map_meta,
+            "hotwords": hw,
+            "linked_repos": linked_statuses,
+        }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -870,6 +1097,7 @@ async def open_workspace_file_in_ide(req: OpenInIdeReq):
         raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
     preferred_ide = str(workspace_mgr.config.get("preferred_ide", "vscode") or "vscode")
     custom_ide_cmd = str(workspace_mgr.config.get("custom_ide_cmd", "") or "")
+    linked_repos = workspace_mgr.get_linked_repos(ws)
     try:
         res = await asyncio.to_thread(
             open_file_in_ide,
@@ -879,6 +1107,8 @@ async def open_workspace_file_in_ide(req: OpenInIdeReq):
             column=req.column,
             preferred_ide=preferred_ide,
             custom_ide_cmd=custom_ide_cmd,
+            linked_repos=linked_repos,
+            repo=req.repo,
         )
         return res
     except PermissionError as exc:
@@ -896,10 +1126,12 @@ async def preview_workspace_file(
     path: str,
     start_line: Optional[int] = None,
     end_line: Optional[int] = None,
+    repo: Optional[str] = None,
 ):
     ws = workspace_mgr.current_workspace
     if not ws:
         raise HTTPException(status_code=400, detail="请先选择一个项目工作区")
+    linked_repos = workspace_mgr.get_linked_repos(ws)
     try:
         return await asyncio.to_thread(
             read_file_structured,
@@ -907,6 +1139,8 @@ async def preview_workspace_file(
             path,
             start_line=start_line,
             end_line=end_line,
+            linked_repos=linked_repos,
+            repo=repo,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
@@ -954,6 +1188,183 @@ async def update_settings(req: SettingsReq):
         "hotkey": hk_status,
         "telemetry": tel_status,
     }
+
+
+def _build_mcp_config_payload(request: Request) -> Dict[str, Any]:
+    enabled = bool(workspace_mgr.config.get("mcp_enabled", True))
+    token = str(workspace_mgr.config.get("mcp_auth_token", "") or "").strip()
+    base_url = str(request.base_url).rstrip("/")
+    # Always advertise clean 127.0.0.1 loopback URL when served locally
+    if not base_url or "testserver" in base_url:
+        base_url = "http://127.0.0.1:8765"
+    endpoint_url = f"{base_url}/mcp"
+    return {
+        "enabled": enabled,
+        "token": token,
+        "token_set": bool(token),
+        "endpoint_url": endpoint_url,
+        "stdio": get_mcp_stdio_command_info(),
+        "tools": [{"name": t["name"], "description": t["description"]} for t in MCP_TOOLS],
+    }
+
+
+@app.get("/api/mcp/config")
+async def get_mcp_config(request: Request):
+    return _build_mcp_config_payload(request)
+
+
+@app.post("/api/mcp/config")
+async def update_mcp_config(req: McpConfigReq, request: Request):
+    updates: Dict[str, Any] = {}
+    if req.enabled is not None:
+        updates["mcp_enabled"] = bool(req.enabled)
+    act = str(req.action or "").strip().lower()
+    if act == "generate_token":
+        updates["mcp_auth_token"] = f"hp_mcp_{secrets.token_urlsafe(24)}"
+    elif act == "clear_token":
+        updates["clear_mcp_auth_token"] = True
+    elif req.token is not None:
+        updates["mcp_auth_token"] = str(req.token).strip()[:128]
+
+    if updates:
+        workspace_mgr.update_settings(updates)
+    payload = _build_mcp_config_payload(request)
+    pub_settings = workspace_mgr.get_public_settings()
+    await broadcast({
+        "type": "mcp_config_updated",
+        "mcp": {
+            "enabled": payload["enabled"],
+            "token_set": payload["token_set"],
+            "stdio": payload["stdio"],
+            "tools_count": len(MCP_TOOLS),
+        },
+        "settings": pub_settings,
+    })
+    return {"ok": True, **payload, "settings": pub_settings}
+
+
+@app.get("/api/mcp/clients")
+async def list_mcp_clients(request: Request):
+    cfg = _build_mcp_config_payload(request)
+    scan = await asyncio.to_thread(scan_mcp_clients, stdio_info=cfg["stdio"])
+    return {
+        "ok": True,
+        "endpoint_url": cfg["endpoint_url"],
+        "token_set": cfg["token_set"],
+        **scan,
+    }
+
+
+@app.post("/api/mcp/clients/{client_id}/install")
+async def install_mcp_for_client(
+    client_id: str,
+    request: Request,
+    req: Optional[McpClientInstallReq] = None,
+):
+    cfg = _build_mcp_config_payload(request)
+    transport = req.transport if req else None
+    try:
+        res = await asyncio.to_thread(
+            install_mcp_client,
+            client_id,
+            endpoint_url=cfg["endpoint_url"],
+            token=cfg["token"],
+            transport=transport,
+            stdio_info=cfg["stdio"],
+        )
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"写入客户端配置失败：{exc}")
+
+
+@app.post("/api/mcp/clients/{client_id}/uninstall")
+async def uninstall_mcp_for_client(client_id: str, request: Request):
+    cfg = _build_mcp_config_payload(request)
+    try:
+        return await asyncio.to_thread(
+            uninstall_mcp_client,
+            client_id,
+            stdio_info=cfg["stdio"],
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"移除客户端配置失败：{exc}")
+
+
+@app.post("/api/mcp/clients/{client_id}/reveal")
+async def reveal_mcp_for_client(client_id: str):
+    try:
+        return await asyncio.to_thread(reveal_mcp_client_config, client_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"打开配置目录失败：{exc}")
+
+
+@app.post("/mcp")
+async def mcp_http_endpoint(request: Request):
+    """Local strictly read-only MCP Streamable HTTP JSON-RPC 2.0 endpoint."""
+    client_host = request.client.host if request.client else ""
+    status_code, err_msg = validate_mcp_request_security(
+        enabled=bool(workspace_mgr.config.get("mcp_enabled", True)),
+        expected_token=str(workspace_mgr.config.get("mcp_auth_token", "") or ""),
+        client_host=client_host,
+        host_header=request.headers.get("host"),
+        origin_header=request.headers.get("origin"),
+        authorization_header=request.headers.get("authorization"),
+    )
+    if status_code != 200:
+        return JSONResponse(
+            status_code=status_code,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": err_msg}},
+        )
+
+    try:
+        raw_body = await request.body()
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}},
+        )
+
+    result = await asyncio.to_thread(handle_mcp_jsonrpc, payload, workspace_mgr, audio_mgr)
+    if result is None:
+        return Response(status_code=202)
+    return JSONResponse(status_code=200, content=result, media_type="application/json; charset=utf-8")
+
+
+@app.get("/mcp")
+async def mcp_http_get_guard(request: Request):
+    """Guards GET /mcp with the same loopback checks and returns 405 per Streamable HTTP stateless server spec."""
+    client_host = request.client.host if request.client else ""
+    status_code, err_msg = validate_mcp_request_security(
+        enabled=bool(workspace_mgr.config.get("mcp_enabled", True)),
+        expected_token=str(workspace_mgr.config.get("mcp_auth_token", "") or ""),
+        client_host=client_host,
+        host_header=request.headers.get("host"),
+        origin_header=request.headers.get("origin"),
+        authorization_header=request.headers.get("authorization"),
+    )
+    if status_code != 200:
+        return JSONResponse(
+            status_code=status_code,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": err_msg}},
+        )
+    return JSONResponse(
+        status_code=405,
+        headers={"Allow": "POST"},
+        content={"detail": "HearParse MCP Streamable HTTP endpoint accepts POST JSON-RPC 2.0 requests only."},
+    )
 
 
 @app.get("/api/telemetry/status")
@@ -1011,6 +1422,7 @@ async def start_audio(req: AudioStartReq):
             loopback_device_index=req.loopback_device_index,
             mic_device_index=req.mic_device_index,
         )
+        workspace_mgr.mark_recording_started()
         await broadcast({"type": "audio_status", "audio": st})
         ai_connect_res: Dict[str, Any] = {"ok": False, "skipped": True}
         should_auto = (
@@ -1054,6 +1466,7 @@ async def update_audio_channels(req: AudioChannelsReq):
 @app.post("/api/audio/stop")
 async def stop_audio():
     st = audio_mgr.stop()
+    workspace_mgr.mark_recording_stopped()
     _drain_segment_queue()
     await ai_runner.on_recording_stopped()
     await broadcast({"type": "audio_status", "audio": st})
@@ -1064,6 +1477,7 @@ async def _do_quick_toggle_meeting(source: str = "hotkey", disconnect_ai_on_stop
     """Starts listening + auto-connects AI in one shot, or stops if already recording."""
     if audio_mgr.is_running:
         st = audio_mgr.stop()
+        workspace_mgr.mark_recording_stopped()
         _drain_segment_queue()
         if disconnect_ai_on_stop:
             await ai_runner.disconnect()
@@ -1089,6 +1503,7 @@ async def _do_quick_toggle_meeting(source: str = "hotkey", disconnect_ai_on_stop
         await broadcast({"type": "quick_meeting_event", "action": "error", "source": source, "message": msg})
         return {"ok": False, "action": "error", "message": msg}
 
+    workspace_mgr.mark_recording_started()
     await broadcast({"type": "audio_status", "audio": st})
     ai_res = await ai_runner.auto_connect_if_enabled()
     telemetry_mgr.schedule_meeting_ping(ai_engine=_current_ai_engine_tag())
@@ -1161,6 +1576,7 @@ async def clear_transcript(req: Optional[SessionClearReq] = None):
         # Stop live capture if user ends/deletes a meeting while still recording
         if audio_mgr.is_running:
             st = audio_mgr.stop()
+            workspace_mgr.mark_recording_stopped()
             _drain_segment_queue()
             await broadcast({"type": "audio_status", "audio": st})
         if body.disconnect_ai:
@@ -1197,8 +1613,13 @@ async def delete_session_archive(archive_id: str):
         if not removed:
             raise HTTPException(status_code=404, detail="归档记录不存在")
         archives = workspace_mgr.list_archives()
-        await broadcast({"type": "archives_updated", "archive_count": len(archives)})
-        return {"ok": True, "archives": archives}
+        mem_status = workspace_mgr.get_memory_ledger_status()
+        await broadcast({
+            "type": "archives_updated",
+            "archive_count": len(archives),
+            "memory_ledger": mem_status,
+        })
+        return {"ok": True, "archives": archives, "memory_ledger": mem_status}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1209,6 +1630,7 @@ async def restore_session_archive(archive_id: str, req: Optional[ArchiveRestoreR
     try:
         if audio_mgr.is_running:
             st = audio_mgr.stop()
+            workspace_mgr.mark_recording_stopped()
             _drain_segment_queue()
             await broadcast({"type": "audio_status", "audio": st})
         snapshot = workspace_mgr.restore_archive(archive_id, archive_current=body.archive_current)

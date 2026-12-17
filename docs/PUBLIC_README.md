@@ -12,7 +12,7 @@
 
 🎧 **免机器人进会** · 🔒 **音频本地离线不落盘** · 📖 **代码严格只读** · ⚡ **复用本机 AI CLI / Ollama**
 
-[产品官网](https://zzhqqa478850-lang.github.io/hearparse/) · [立即下载 v1.2.0](https://github.com/zzhqqa478850-lang/hearparse/releases/latest) · [核心亮点](#核心亮点) · [工作原理](#工作原理) · [平台与路线图](#平台支持与路线图) · [隐私与安全](#隐私与安全) · [联系反馈](#联系与反馈)
+[产品官网](https://zzhqqa478850-lang.github.io/hearparse/) · [立即下载 v1.3.0](https://github.com/zzhqqa478850-lang/hearparse/releases/latest) · [核心亮点](#核心亮点) · [工作原理](#工作原理) · [平台与路线图](#平台支持与路线图) · [隐私与安全](#隐私与安全) · [联系反馈](#联系与反馈)
 
 <p>
   <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/zzhqqa478850-lang/hearparse?label=release&color=0066cc&style=flat" /></a>
@@ -25,10 +25,10 @@
 </p>
 
 <p>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-Setup.exe"><img alt="下载 Windows 安装版" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-.exe_%C2%B7_215_MB-0066cc?style=for-the-badge&labelColor=0b0c10" /></a>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-portable.zip"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-.zip_%C2%B7_238_MB-1f2430?style=for-the-badge&labelColor=0b0c10" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-Setup.exe"><img alt="下载 Windows 安装版" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-.exe_%C2%B7_217_MB-0066cc?style=for-the-badge&labelColor=0b0c10" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-portable.zip"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-.zip_%C2%B7_240_MB-1f2430?style=for-the-badge&labelColor=0b0c10" /></a>
   <a href="https://zzhqqa478850-lang.github.io/hearparse/"><img alt="访问产品官网" src="https://img.shields.io/badge/%E4%BA%A7%E5%93%81%E5%AE%98%E7%BD%91-hearparse-16a34a?style=for-the-badge&labelColor=0b0c10" /></a>
-  <a href="#平台支持与路线图"><img alt="macOS 规划中" src="https://img.shields.io/badge/macOS-v1.3_%E8%A7%84%E5%88%92%E4%B8%AD-4b5262?style=for-the-badge&labelColor=1b1f27" /></a>
+  <a href="#平台支持与路线图"><img alt="macOS 规划中" src="https://img.shields.io/badge/macOS-%E5%90%8E%E7%BB%AD%E8%A7%84%E5%88%92%E4%B8%AD-4b5262?style=for-the-badge&labelColor=1b1f27" /></a>
   <a href="#平台支持与路线图"><img alt="Linux 规划中" src="https://img.shields.io/badge/Linux-%E8%A7%84%E5%88%92%E4%B8%AD-4b5262?style=for-the-badge&labelColor=1b1f27" /></a>
 </p>
 
@@ -59,45 +59,40 @@
 
 ## 听析 vs. 常见会议工具
 
-| 对比维度 | 云端会议机器人 / 传统纪要工具 | 会后手动把纪要粘给 AI | **听析 HearParse (v1.2)** |
+| 对比维度 | 云端会议机器人 / 传统纪要工具 | 会后手动把纪要粘给 AI | **听析 HearParse (v1.3)** |
 | :--- | :--- | :--- | :--- |
-| **懂不懂你的代码** | ❌ 完全盲人，只能按原话总结 | ⚠️ 事后才查，会上已经糊涂答应 | **✅ 持久化增量索引 + 快慢双通道只读查库，2–4 秒预警并补齐精确行号** |
-| **尴尬程度与隐私** | ❌ 机器人进会场；音频上传云端 | ⚠️ 依赖第三方录音转写上传 | **✅ 免机器人免虚拟声卡；WASAPI 双路本地采集，音频默认不落盘** |
-| **会中联动与打扰** | ⚠️ 需切窗查看或等散会 | ❌ 会中零帮助 | **✅ 贴边窄窗置顶 + 灵动岛自动收起；点击源码标签预览或一键跳 IDE** |
-| **会后整理与交付** | ⚠️ 容易把废弃讨论混进结论 | ⚠️ 需反复复制粘贴手动改稿 | **✅ 会后交互式审定台（改归属 / 追问转需求或否决 / 单条复制发群），一键导出 PRD** |
+| **懂不懂你的代码** | ❌ 完全盲人，只能按原话总结 | ⚠️ 事后才查，会上已经糊涂答应 | **✅ 多仓库联合只读索引 + 快慢双通道查库 + 跨会议历史冲突预警** |
+| **尴尬程度与隐私** | ❌ 机器人进会场；音频上传云端 | ⚠️ 依赖第三方录音转写上传 | **✅ 免机器人免虚拟声卡；WASAPI 双路本地采集，关联仓零写入** |
+| **会中联动与打扰** | ⚠️ 需切窗查看或等散会 | ❌ 会中零帮助 | **✅ 贴边窄窗置顶 + 灵动岛自动收起；点击 `[alias]/path:line` 预览或跳 IDE** |
+| **散会直接写代码** | ❌ 只能看纯文本纪要 | ⚠️ 需反复复制粘贴手动改稿 | **✅ 审定台拍板 + 本地只读 MCP 一键接入 6 大 AI 客户端 + 快捷提示词** |
 | **大模型与费用** | ❌ 绑定会员与每月转写时长 | ⚠️ 成本与数据不可控 | **✅ 开源免费无时长限制；直接复用本机 Claude / Codex / Gemini CLI 或 DeepSeek / Ollama** |
 
 ---
 
 ## 核心亮点
 
-### 1. 快慢双通道分析 + 持久化增量代码索引（v1.2 新增）
+### 1. 本地只读 MCP Server + 本机 AI 客户端一键接入（v1.3 新增）
+* **自动扫描 + 一键写入配置**：在「设置 → AI 与偏好」自动扫描本机 **Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude Desktop、Claude Code**，支持一键无损写入/更新/移除配置（自动备份 `.hearparse.bak`、保留原注释与插件），折叠区保留通用 JSON / `serverUrl` / DeepSeek Harness YAML 手动模板。
+* **开箱即用的快捷提示词卡片**：内置**联通自检、我的待办开工、冲突与追问排查、查历史拍板** 4 张一键复制提示词，接入后重启客户端即可直接让 AI 拉取会议 PRD、待办与冲突开工。
+* **双通道 + 严格只读安全防线**：支持 Streamable HTTP（`POST /mcp`）与 `console=True` 伴生桥接 `hearparse-mcp.exe`（强制 UTF-8、绕过系统代理、自动追踪动态端口与 Token）；暴露 5 个只读工具 + 5 个只读资源，内置本地回环限制、Host/Origin 防 DNS Rebinding 校验与可选 Bearer Token；审定台同步提供「复制为 AI 研发上下文」照顾网页版 AI。
+
+### 2. 多仓库联合只读索引（v1.3 新增）
+* **主从工作区模型（关联仓零写入）**：可在主工作区旁挂载多个关联只读业务仓，增量索引统一存入主仓 `.meeting-copilot/linked_indexes/`，绝不污染关联仓库；支持 `[alias]/path:line` 跨仓路径规范、跨仓热词融合、跨仓源码预览与一键跳转本地 IDE，后端严格执行白名单与沙箱拦截（HTTP 403）。
+
+### 3. 跨会议轻量记忆 + 原话时间戳证据链（v1.3 新增）
+* **零向量库历史决策账本**：纯 JSON 规则提炼最近历史归档的已拍板需求与已否决方案至 `memory_ledger.json`（归档/删除自动同步），会中按相关性召回注入分析；推翻往期拍板或重提已否决方案时自动标红并支持点击回溯原会议结论，后端白名单校验 `archive_id` 杜绝模型编造历史来源。
+* **连续录制时间戳溯源**：在 `session.json` 持久化累计录制时长，实时转写、分析卡片、审定台与 `PRD_draft.md` 均展示 `#编号 · mm:ss` 可点击锚点（向下兼容 v1.2 旧档与模拟发言）。
+
+### 4. 快慢双通道分析 + 持久化增量代码索引
 * **亚秒级增量索引**：切换工作区后在 `.meeting-copilot/repo_index.json` 维护轻量代码符号、API 路由与数据表索引（遵循 `.gitignore`，覆盖 Python / TS / JS / Go / Java / Kotlin / SQL / Prisma / Proto / GraphQL），不污染业务源码，500+ 文件项目二次增量刷新 `< 1s`。
 * **快慢两段式响应**：API 模式下快通道结合索引 2–4 秒先吐出预警卡片（带「快检中…」微标），后台慢通道异步调用只读工具核验精确行号并无感刷新原卡片；连续发言自动取消过时慢任务，AI 高级设置中可选配「快通道轻量模型」。CLI 模式直走单段深度核查并在状态栏清晰提示。
 
-### 2. 会后交互式 PRD 审定台与单条复制（v1.2 新增）
-* **无缝三态流转**：点击「停止收听」可在停录弹窗中一键进入宽屏审定台（窄屏伴随态切入时自动展开宽屏并取消置顶），顶栏支持随时在「实时听析 / 审定台」之间切换。
-* **所见即所得拍板**：左栏审定卡片支持快捷改归属人（归我 / 他人 / 待认领）、追问一键转为「已明确需求」或「已否决方案」、四类卡片行内编辑与二次确认删除，右栏毫秒级重渲染 `PRD_draft.md`。人工修改与已删除条目带有防覆盖与防复活保护。
-* **一键复制发群**：实时栏与审定台全部卡片右上角提供复制按钮，一键生成适合粘贴至飞书/钉钉/企业微信群的精简格式。
+### 5. 会后交互式 PRD 审定台与源码一键跳 IDE
+* **无缝三态流转**：停录即可一键进入宽屏两栏审定台，支持修改归属人、追问一键转为「已明确需求」或「已否决方案」、行内编辑、防覆盖/防复活保护、单条复制发群与一键导出 `PRD_draft.md` 到 `docs/`。
+* **源码预览 + 跳本地 IDE**：所有卡片关联源码标签均支持应用内只读预览与一键跳转 VS Code、Cursor、Windsurf、IntelliJ IDEA、PyCharm 及自定义命令。
 
-<!-- 后续可补拍脱敏后的宽屏审定台实战图并取消下行注释 -->
-<!-- ![会后交互式 PRD 审定台](website/assets/shots/app-review-workbench.webp) -->
-
-### 3. 源码预览 + 一键跳转本地 IDE 精确行号（v1.2 新增）
-* 所有卡片关联的源码标签（如 `backend/order.py:128`）支持双动作：**点击预览只读源码抽屉**（行号高亮与分页），或**一键在本地 IDE 中打开并定位到指定行**。
-* 支持 VS Code、Cursor、Windsurf、IntelliJ IDEA、PyCharm、自动检测及自定义命令模板；后端强制校验路径边界，严格拦截越界路径。
-
-### 4. 自动深度热词 + 离线双路精准识别
-* 内置 `SenseVoice-Small`（~226 MB）与 `Silero VAD`（~1.7 MB，缺失自动回退 RMS 门限），断网即用；支持按需下载 `FireRedASR-AED-L`。
-* 自动从增量代码索引提取项目数据表名、Model/Class 与核心 API 资源词作为**自动深度热词**（支持单条屏蔽与折叠恢复），与用户自定义人名/业务黑话合并纠偏，配置仅存本机 `config.json`。
-
-### 5. 双引擎一键直连 AI，零重复订阅
-* 扫描并后台托管本机已登录的 `Antigravity`、`Claude Code`、`Codex`、`Gemini` CLI（免 API Key、自动续接上下文）；
-* 或直连 DeepSeek、OpenAI、Gemini、通义千问、智谱、硅基流动及免费本地 **Ollama / LM Studio**，同时保留手动复制指令模式。
-
-### 6. 贴边窄屏伴随与灵动岛，开会不抢屏
-* 开始收听约 6 秒后，主声纹示波器自动收进顶部黑色灵动岛胶囊（上蓝对方、下绿自己）；
-* 支持 `< 480px` **窄屏贴边伴随模式（单栏 4 Tab + 新 P0/高危冲突高亮）与窗口置顶**、Win11 无边框集成标题栏、可选全局热键 `Ctrl+Alt+L` 一键启停、底部「模拟发言」零开会试玩以及历史会议归档/恢复。
+### 6. 离线双路识别 + 贴边伴随与灵动岛
+* 内置 `SenseVoice-Small`（~226 MB）与 `Silero VAD`（~1.7 MB），断网即用；支持深度自动热词提取与单条屏蔽、收听 6 秒自动收进灵动岛、`< 480px` 窄屏贴边伴随与置顶、全局热键 `Ctrl+Alt+L` 与历史会议归档恢复。
 
 <table width="100%">
   <tr>
@@ -153,23 +148,23 @@
 
 ## 快速开始与下载
 
-### 1. 下载 Windows 发行包（v1.2.0 · x64）
+### 1. 下载 Windows 发行包（v1.3.0 · x64）
 
 | 版本 | 文件名 | 大小 | 说明 | 下载 |
 | :--- | :--- | :--- | :--- | :--- |
-| **安装版（推荐）** | `HearParse-1.2.0-win-x64-Setup.exe` | 214.95 MB | 默认免管理员安装，内置离线 SenseVoice-Small 与 Silero VAD（旧版可直接覆盖升级，保留全部配置） | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-Setup.exe) |
-| **便携版（免安装）** | `HearParse-1.2.0-win-x64-portable.zip` | 238.29 MB | 解压后直接双击 `HearParse.exe` 运行，不写注册表 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-portable.zip) |
+| **安装版（推荐）** | `HearParse-1.3.0-win-x64-Setup.exe` | 216.73 MB | 默认免管理员安装，内置离线 SenseVoice-Small、Silero VAD 与 `hearparse-mcp.exe`（旧版可直接覆盖升级，保留全部配置） | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-Setup.exe) |
+| **便携版（免安装）** | `HearParse-1.3.0-win-x64-portable.zip` | 240.10 MB | 解压后直接双击 `HearParse.exe` 运行，不写注册表 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-portable.zip) |
 | **校验清单** | `SHA256SUMS.txt` | — | 官方安装包 SHA-256 摘要 | [查看 / 下载](https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/SHA256SUMS.txt) |
 
 ```text
-f6d7e110be07e24ed8245e093cb80489d53558c3b482d3d2254927f94649c9b4  HearParse-1.2.0-win-x64-Setup.exe
-d1c491be1bd8d7d3d62e919209ee740c8519e7caa17575b00b36384ae555d5cc  HearParse-1.2.0-win-x64-portable.zip
+506be44107afa996bdb8921524f6c35aece98241dd6ae43b743b4fb0d08f978d  HearParse-1.3.0-win-x64-Setup.exe
+47d545e89f1ed54b5ab2dfc7d29fba2ac1f7c706c8f3d41b5122d426ac74884c  HearParse-1.3.0-win-x64-portable.zip
 ```
 
 在下载目录打开 PowerShell 校验文件完整性：
 
 ```powershell
-Get-FileHash .\HearParse-1.2.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\HearParse-1.3.0-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 <details>
@@ -210,9 +205,11 @@ python -m backend.server
 python -m pip install -r requirements-desktop.txt
 python -m desktop.main
 
-# 运行后端自动化单测（61 项核心测试）
+# 运行自动化单测与四重 CI 门禁（81 项核心测试）
 python -m pip install -r requirements-dev.txt
 python -m pytest -v
+node scripts/check_frontend_modules.mjs
+python scripts/check_spec_consistency.py
 
 # 自行构建完整离线安装版 + 便携版（输出到 release/）
 powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
@@ -240,20 +237,22 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 
 | 能力 | Windows 10/11 (x64) | macOS | Linux (x64) |
 | :--- | :---: | :---: | :---: |
-| 双路系统内录 + 麦克风采集 + 离线 SenseVoice / Silero VAD | ✅ 已支持 | 🗓 v1.3 规划中 | 🗓 规划中 |
-| 持久化增量代码索引 + 深度热词自动提取与单条屏蔽 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
+| 双路系统内录 + 麦克风采集 + 离线 SenseVoice / Silero VAD | ✅ 已支持 | 🗓 后续规划中 | 🗓 规划中 |
+| 多仓库联合只读索引 + 深度热词自动提取与单条屏蔽 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
+| 跨会议轻量历史记忆账本 + 冲突防幻觉预警 + 时间戳溯源 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
+| 本地只读 MCP Server + 6 大客户端一键接入与快捷提示词 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
 | 快慢双通道分析（2–4 秒预警 + 后台精确行号核验） | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
 | 双引擎直连 AI（本机 CLI / API / Ollama） | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
 | 窄屏贴边伴随 / 窗口置顶 / 只读源码预览 / 一键跳本地 IDE | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
-| 会后交互式 PRD 审定台 / 单条复制发群 / 归档与导出 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
+| 会后交互式 PRD 审定台 / 研发上下文导出 / 归档与导出 | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
 | 全局热键一键启停（`Ctrl+Alt+L`） | ✅ 已支持 | 🗓 规划中 | 🗓 规划中 |
 
-想第一时间收到 **macOS / Linux 原生版、远端多说话人声纹区分与跨会议记忆** 等后续大版本通知，可点击仓库右上角 **Watch → Custom → Releases**。
+想第一时间收到 **macOS / Linux 原生版、远端多说话人声纹区分与协作平台同步** 等后续大版本通知，可点击仓库右上角 **Watch → Custom → Releases**。
 
 **演进方向**：
-* ✅ **v1.2.0（当前）**：研发需求评审全闭环（会前就绪 → 会中极速查库与伴随 → 会后审定台与一键跳 IDE）
-* 🗓 **v1.3**：macOS 原生音频支持、远端多说话人声纹区分、软件级回声抑制与多仓库联合检索
-* 🗓 **v2.0**：跨会议长期记忆、MCP 双向开放协议与外部协作平台同步（飞书文档 / Notion / Jira 等）
+* ✅ **v1.3.0（当前）**：多仓库联合只读索引、跨会议轻量历史记忆与时间戳证据链、本地只读 MCP Server + 本机 6 大 AI 客户端一键接入与快捷提示词、GitHub Actions 四重 CI 门禁
+* 🗓 **v1.4**：macOS 原生音频支持、远端多说话人声纹区分与软件级回声抑制
+* 🗓 **v2.0**：外部协作平台同步（飞书文档 / Notion / Jira 等）与团队级扩展能力
 
 ---
 

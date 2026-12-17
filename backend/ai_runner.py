@@ -35,10 +35,12 @@ from urllib.parse import urlparse
 
 import httpx
 
+from backend.memory_ledger import recall_relevant_decisions
 from backend.workspace_tools import (
     ANALYSIS_JSON_SCHEMA,
     OPENAI_READONLY_TOOLS,
     execute_readonly_tool,
+    format_offset_mmss,
     gather_keyword_context,
     list_dir,
     normalize_and_merge_analysis,
@@ -371,10 +373,12 @@ def _format_profile_section(my_profile: Optional[Dict[str, Any]]) -> str:
 def _format_entries(entries: List[Dict[str, Any]]) -> str:
     if not entries:
         return "(暂无转写记录)"
-    return "\n".join(
-        f"#{int(e.get('id', 0))} [{e.get('ts', '')}] [{e.get('speaker', '')}] {e.get('text', '')}"
-        for e in entries
-    )
+    rows: List[str] = []
+    for e in entries:
+        mmss = format_offset_mmss(e.get("offset_sec"))
+        ts_lbl = f"{e.get('ts', '')} · {mmss}" if mmss else str(e.get("ts", ""))
+        rows.append(f"#{int(e.get('id', 0))} [{ts_lbl}] [{e.get('speaker', '')}] {e.get('text', '')}")
+    return "\n".join(rows)
 
 
 def _compact_existing_analysis(analysis: Optional[Dict[str, Any]]) -> str:
@@ -461,6 +465,23 @@ def _extract_fast_hints(merged_fast: Dict[str, Any], raw_candidate: Optional[Dic
     return {"fast_cards": fast_cards[:12], "suspected_files": suspected}
 
 
+def _format_linked_repos_section(linked_repos: Optional[List[Dict[str, Any]]], *, include_paths: bool = False) -> str:
+    enabled = [
+        r for r in (linked_repos or [])
+        if isinstance(r, dict) and r.get("enabled", True) and r.get("alias") and r.get("path")
+    ]
+    if not enabled:
+        return ""
+    lines: List[str] = []
+    for r in enabled:
+        alias = str(r["alias"]).strip()
+        if include_paths:
+            lines.append(f"- `[{alias}]` -> `{r['path']}`（只读，严禁写入）")
+        else:
+            lines.append(f"- `[{alias}]`（关联只读仓，引用代码请使用 `[{alias}]/相对路径:行号`，工具调用传 `repo=\"{alias}\"` 或 `repo=\"*\"`）")
+    return "\n".join(lines)
+
+
 def build_fast_api_messages(
     workspace: Path,
     my_profile: Optional[Dict[str, Any]],
@@ -471,12 +492,26 @@ def build_fast_api_messages(
     *,
     repo_map: str = "",
     hotwords_info: Optional[Dict[str, Any]] = None,
+    linked_repos: Optional[List[Dict[str, Any]]] = None,
+    history_context: str = "",
 ) -> List[Dict[str, Any]]:
     """Builds a compact single-shot Fast Pass prompt (no Tool Calling, target latency 2-3s)."""
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
     recent_entries = all_entries[-28:]
     map_block = (repo_map or "").strip() or "(索引预热中)"
     hw_section = _format_hotwords_section(hotwords_info)
+    linked_section = _format_linked_repos_section(linked_repos, include_paths=False)
+    multi_repo_rule = (
+        "- 引用关联只读仓库文件时必须保留 `[alias]/相对路径` 前缀（例如 `[web-admin]/src/api/order.ts`）；主仓文件保持原相对路径。\n"
+        if linked_section
+        else ""
+    )
+    history_rule = (
+        "- 若当前讨论推翻了下方历史会议已定结论或重提了已否决方案，请在 `code_conflicts` 中标出 "
+        "`conflict_type`（`\"history_decision\"` 或 `\"history_rejected\"`）与 `history_ref`（必须严格引用下方真实 `archive_id`，切勿编造）。\n"
+        if history_context
+        else ""
+    )
     sys_msg = (
         "你是「听析 (HearParse)」快检通道（Fast Pass）实时会议助手，目标是在 2-3 秒内给出初步预警。\n"
         f"本人身份：{_format_profile_section(my_profile)}。\n"
@@ -485,6 +520,8 @@ def build_fast_api_messages(
         "  1) 需要当场向对方追问的模糊点/边界缺口（`open_questions`）；\n"
         "  2) 与索引中的表结构/接口/模块明显潜在冲突点（`code_conflicts`）；\n"
         "  3) 已明确敲定的结论（`confirmed_requirements`）或已明确否决的方案（`rejected_decisions`）。\n"
+        f"{multi_repo_rule}"
+        f"{history_rule}"
         "- 切勿编造不确定的代码行号；可附加可选数组 `suspected_files` 列出值得后台慢通道优先深度查阅的相对路径。\n"
         "- 保留已有分析中的 `resolved: true` 与既有条目 ID；新增快检条目请分配简洁稳定 ID（如 `q_fast_1`、`c_fast_1`）。\n"
         "- 只输出一个合法纯 JSON 对象（不要多余说明文字），格式遵循：\n"
@@ -494,6 +531,10 @@ def build_fast_api_messages(
         f"工作区：{workspace.name} · 触发：{reason} · 最新条目：#{latest_id}",
         f"### 紧凑代码索引摘要（Index Summary）\n{map_block}",
     ]
+    if linked_section:
+        user_parts.append(f"### 关联只读仓库\n{linked_section}")
+    if history_context:
+        user_parts.append(history_context)
     if hw_section:
         user_parts.append(f"### 项目热词 / 术语表\n{hw_section}")
     user_parts.extend([
@@ -525,9 +566,11 @@ SCHEMA_GUIDE_TEXT = """{
     {
       "id": "c1",
       "severity": "warning",
-      "title": "代码冲突或口头技术判断偏差简述",
-      "detail": "具体与现有代码/表结构哪里冲突及建议方案",
-      "file": "src/example.py"
+      "title": "代码冲突、架构风险或推翻历史拍板简述",
+      "detail": "具体与现有代码/表结构或往期历史决策哪里冲突及建议方案",
+      "file": "src/example.py",
+      "conflict_type": "code",
+      "history_ref": null
     }
   ],
   "confirmed_requirements": [
@@ -565,6 +608,8 @@ def build_cli_prompt(
     repo_map: str = "",
     hotwords_info: Optional[Dict[str, Any]] = None,
     hotwords_updated: bool = False,
+    linked_repos: Optional[List[Dict[str, Any]]] = None,
+    history_context: str = "",
 ) -> str:
     """Builds a tight, read-only prompt for headless CLI turns (returns pure JSON on stdout)."""
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
@@ -585,13 +630,14 @@ def build_cli_prompt(
         if hotwords_updated:
             body = hw_section or "- （用户已清空项目自定义热词，仅按当前对话与代码上下文理解）"
             hw_update_block = f"\n\n### 更新后的项目热词/术语表（本轮起生效）\n{body}"
+        hist_resume_block = f"\n\n{history_context}" if history_context else ""
         return (
             f"【听析增量更新 · 触发原因：{reason} · 最新条目 #{latest_id}】\n"
             f"保持严格只读（不要修改任何业务代码，也不要运行监听脚本）。"
             f"结合新增语音，如有涉及新的模块/接口/字段请快速只读查阅工作区代码核实；"
             f"若推翻/否决了某项方案请记入 `rejected_decisions`（不要混入 `confirmed_requirements`），"
             f"已拍板需求尽量附 `related_files` 与 `source_entry_ids` 原话数字编号。{resolved_note}"
-            f"{hw_update_block}\n\n"
+            f"{hw_update_block}{hist_resume_block}\n\n"
             f"### 新增语音转写\n{delta_block}\n\n"
             f"请直接输出更新后的**完整**纯 JSON 对象（不要 markdown 围栏、不要多余解释），"
             f"`last_processed_entry_id` 设为 {latest_id}，字段与上一轮一致。"
@@ -600,10 +646,17 @@ def build_cli_prompt(
     recent_entries = all_entries[-80:]
     map_block = (repo_map or "").strip() or f"```\n{list_dir(workspace, '.', depth=2, limit=70)}\n```"
     hw_block = f"\n\n### 项目热词 / 术语表（纠偏参考）\n{hw_section}" if hw_section else ""
+    linked_section = _format_linked_repos_section(linked_repos, include_paths=True)
+    linked_block = (
+        f"\n\n### 关联只读仓库（严禁写入，引用文件时请用 `[alias]/相对路径:行号`）\n{linked_section}"
+        if linked_section
+        else ""
+    )
+    history_block = f"\n\n{history_context}" if history_context else ""
     return (
         f"你是「听析 (HearParse)」实时会议需求旁听助手，当前工作区：`{workspace}`。\n\n"
         f"### 硬性规则\n"
-        f"1. **严格只读**：严禁修改、创建或删除工作区内的任何文件（由听析主程序负责原子写入 `analysis.json` 与 `PRD_draft.md`），"
+        f"1. **严格只读**：严禁修改、创建或删除工作区及关联仓库内的任何文件（由听析主程序负责原子写入 `analysis.json` 与 `PRD_draft.md`），"
         f"**也不要**启动 `hearparse-wait` / `wait_for_meeting_update.py` 监听脚本。\n"
         f"2. **本人身份**：{_format_profile_section(my_profile)}。\n"
         f"3. **双通道角色**：\n"
@@ -613,10 +666,13 @@ def build_cli_prompt(
         f"4. **借助 Repo Map 快速查代码**：优先根据下方项目结构索引直奔目标文件，只查阅与当前讨论直接相关的少量文件（保持快速响应），核对字段/接口/表结构冲突与边界缺口。\n"
         f"5. **溯源与原话编号**：在 `open_questions[].reason` 中尽量引用原话时间或编号（如 `10:15:20` 或 `#3`）；在 `confirmed_requirements[]` 中尽量填写关联代码路径 `related_files` 和原话数字 ID 数组 `source_entry_ids`。\n"
         f"6. **沉淀被否决方案**：讨论过但最终被明确否决、推翻、砍掉或放弃的方案，写入 `rejected_decisions[]`（含 `proposal`、`reason`、`source_entry_ids`），切勿混入 `confirmed_requirements[]`。\n"
-        f"7. **保留已勾选**：已有 `analysis.json` 中 `\"resolved\": true` 的问题必须保留为 `true`。\n"
-        f"8. `owner_type` 仅允许 `\"me\"` / `\"other\"` / `\"unassigned\"`；`priority` 仅允许 `\"high\"`/`\"medium\"`/`\"low\"`；"
+        f"7. **历史决策冲突预警**：若下方提供了历史会议记录且当前讨论推翻往期拍板或重提已否决方案，请在 `code_conflicts[]` 中写入 `conflict_type`（`\"history_decision\"` 或 `\"history_rejected\"`）和 `history_ref`（严格使用下方提供的真实 `archive_id`，切勿编造）。\n"
+        f"8. **保留已勾选**：已有 `analysis.json` 中 `\"resolved\": true` 的问题必须保留为 `true`。\n"
+        f"9. `owner_type` 仅允许 `\"me\"` / `\"other\"` / `\"unassigned\"`；`priority` 仅允许 `\"high\"`/`\"medium\"`/`\"low\"`；"
         f"`severity` 仅允许 `\"error\"`/`\"warning\"`/`\"info\"`。\n\n"
         f"### 工作区 Repo Map 摘要\n{map_block}"
+        f"{linked_block}"
+        f"{history_block}"
         f"{hw_block}\n\n"
         f"### 已有分析结果\n```json\n{_compact_existing_analysis(existing_analysis)}\n```\n\n"
         f"### 会议语音转写（最近 {len(recent_entries)} 条，最新 #{latest_id}）\n{_format_entries(recent_entries)}\n\n"
@@ -639,11 +695,24 @@ def build_api_messages(
     repo_map: str = "",
     hotwords_info: Optional[Dict[str, Any]] = None,
     fast_hints: Optional[Dict[str, Any]] = None,
+    linked_repos: Optional[List[Dict[str, Any]]] = None,
+    history_context: str = "",
 ) -> List[Dict[str, Any]]:
     latest_id = int(all_entries[-1]["id"]) if all_entries else 0
     recent_entries = all_entries[-80:]
     map_block = (repo_map or "").strip() or f"```\n{list_dir(workspace, '.', depth=2, limit=80)}\n```"
     hw_section = _format_hotwords_section(hotwords_info)
+    linked_section = _format_linked_repos_section(linked_repos, include_paths=False)
+    multi_repo_rule = (
+        "- 涉及关联只读仓库时，引用路径请保留 `[alias]/相对路径:行号` 格式（例如 `[web-admin]/src/api/order.ts:42`）；调用 `search_code` 时可传 `repo=\"*\"` 跨仓检索，调用 `read_file` 可直接传 `[alias]/相对路径`。\n"
+        if linked_section
+        else ""
+    )
+    history_rule = (
+        "- 若当前讨论推翻了下方历史会议已定结论或重提了往期已否决方案，请在 `code_conflicts[]` 中写入 `conflict_type`（`\"history_decision\"` 或 `\"history_rejected\"`）与 `history_ref`（必须原样使用下方真实的 `archive_id`，严禁编造）。\n"
+        if history_context
+        else ""
+    )
     tool_hint = (
         "优先利用用户消息中的代码索引摘要与快检疑似文件直接定位目标文件，调用只读工具 `read_file`/`search_code`/`list_dir` 核查真实源码并补齐精确行号（`path:line_start` 及 `line_start`/`line_end`），精简在 1-4 次调用内完成。"
         if use_tools
@@ -659,6 +728,8 @@ def build_api_messages(
         "- 已有 `open_questions` 中 `\"resolved\": true` 的条目必须保留为 `true`。\n"
         "- 讨论过但最终被否决/推翻/砍掉的方案记入 `rejected_decisions[]`（含 `proposal`、`reason`、`source_entry_ids`），不要混入 `confirmed_requirements[]`。\n"
         "- 在 `open_questions[].reason` 中尽量附上原话编号（如 `#3`）或时间戳（如 `10:15:20`）；在 `confirmed_requirements[]` 中尽量填写 `related_files` 与 `source_entry_ids`；核查到具体代码位置时尽量填写 `line_start`/`line_end` 并在 `file`/`related_files` 中附带 `:行号`。\n"
+        f"{multi_repo_rule}"
+        f"{history_rule}"
         "- 若提供了快检初检卡片 ID：经代码核实成立的条目请**沿用原 `id`** 以便前端原地无感升级，核实为误报的快检卡片可直接剔除。\n"
         f"- {tool_hint}\n"
         "- 最终回复**必须只输出一个纯 JSON 对象**（不要 Markdown 代码块外的多余文字），字段严格符合：\n"
@@ -669,6 +740,10 @@ def build_api_messages(
         f"触发原因：{reason} · 最新条目：#{latest_id}",
         f"### 工作区代码索引摘要\n{map_block}",
     ]
+    if linked_section:
+        user_parts.append(f"### 关联只读仓库\n{linked_section}")
+    if history_context:
+        user_parts.append(history_context)
     if hw_section:
         user_parts.append(f"### 项目热词 / 术语表（纠偏参考）\n{hw_section}")
     if fast_hints and (fast_hints.get("fast_cards") or fast_hints.get("suspected_files")):
@@ -1288,6 +1363,38 @@ class ManagedAIRunner:
         hotwords_info = await asyncio.to_thread(self._ws_mgr.get_workspace_hotwords, ws, allow_sync_scan=False)
         repo_map_text = str((index_info or {}).get("text") or "")
 
+        # Lightweight cross-meeting memory recall (<= 2,000 chars, zero vector DB)
+        memory_ledger: Optional[Dict[str, Any]] = None
+        history_context = ""
+        if bool(self._ws_mgr.config.get("memory_ledger_enabled", True)):
+            get_ledger = getattr(self._ws_mgr, "get_memory_ledger", None)
+            if callable(get_ledger):
+                memory_ledger = await asyncio.to_thread(get_ledger, ws, auto_sync=True)
+                recall_tx = "\n".join(str(e.get("text", "")) for e in (new_entries or all_entries[-25:]))
+                active_mods = [
+                    str(r.get("module") or "")
+                    for r in (existing.get("confirmed_requirements") or [])
+                    if isinstance(r, dict) and r.get("module")
+                ]
+                rel_files: List[str] = []
+                for q in existing.get("open_questions") or []:
+                    if isinstance(q, dict):
+                        rel_files.extend(q.get("related_files") or [])
+                for r in existing.get("confirmed_requirements") or []:
+                    if isinstance(r, dict):
+                        rel_files.extend(r.get("related_files") or [])
+                for c in existing.get("code_conflicts") or []:
+                    if isinstance(c, dict) and c.get("file"):
+                        rel_files.append(str(c["file"]))
+                _, history_context = recall_relevant_decisions(
+                    memory_ledger,
+                    transcript_text=recall_tx,
+                    active_modules=active_mods,
+                    related_files=rel_files,
+                    max_items=15,
+                    max_chars=2000,
+                )
+
         async def _get_repo_map_text() -> str:
             return repo_map_text
 
@@ -1304,6 +1411,7 @@ class ManagedAIRunner:
                     reason,
                     repo_map=repo_map_text,
                     hotwords_info=hotwords_info,
+                    history_context=history_context,
                 )
                 if turn_id != self._turn_seq or not self._active or str(self._ws_mgr.current_workspace or "") != str(ws):
                     return
@@ -1320,6 +1428,7 @@ class ManagedAIRunner:
                             my_profile=my_profile,
                             stage="fast",
                             turn_id=turn_id,
+                            memory_ledger=memory_ledger,
                         )
                         write_analysis_and_prd(ws, merged_fast, my_profile=my_profile, agent_name=self._display_name)
                     fast_hints = _extract_fast_hints(merged_fast, fast_cand)
@@ -1360,6 +1469,8 @@ class ManagedAIRunner:
                     repo_map_text=repo_map_text,
                     hotwords_info=hotwords_info,
                     fast_hints=fast_hints,
+                    history_context=history_context,
+                    memory_ledger=memory_ledger,
                 ),
                 name=f"ai-slow-pass-{turn_id}",
             )
@@ -1377,6 +1488,7 @@ class ManagedAIRunner:
                     reason,
                     hotwords_info=hotwords_info,
                     get_repo_map_text=_get_repo_map_text,
+                    history_context=history_context,
                 )
             elif self._engine == "api":
                 candidate, detail_note = await self._execute_api_turn(
@@ -1388,6 +1500,7 @@ class ManagedAIRunner:
                     reason,
                     repo_map=repo_map_text,
                     hotwords_info=hotwords_info,
+                    history_context=history_context,
                 )
             else:
                 raise RuntimeError(f"未知引擎类型: {self._engine}")
@@ -1412,6 +1525,7 @@ class ManagedAIRunner:
                         my_profile=my_profile,
                         stage="verified",
                         turn_id=turn_id,
+                        memory_ledger=memory_ledger,
                     )
                     write_analysis_and_prd(ws, merged, my_profile=my_profile, agent_name=self._display_name)
                 self._sync_cursor(ws, latest_id)
@@ -1463,6 +1577,8 @@ class ManagedAIRunner:
         repo_map_text: str,
         hotwords_info: Optional[Dict[str, Any]],
         fast_hints: Optional[Dict[str, Any]],
+        history_context: str = "",
+        memory_ledger: Optional[Dict[str, Any]] = None,
     ) -> None:
         t0 = time.monotonic()
         try:
@@ -1478,6 +1594,7 @@ class ManagedAIRunner:
                     repo_map=repo_map_text,
                     hotwords_info=hotwords_info,
                     fast_hints=fast_hints,
+                    history_context=history_context,
                 ),
                 timeout=SLOW_PASS_TIMEOUT_SEC,
             )
@@ -1505,6 +1622,7 @@ class ManagedAIRunner:
                     my_profile=my_profile,
                     stage="verified",
                     turn_id=turn_id,
+                    memory_ledger=memory_ledger,
                 )
                 write_analysis_and_prd(ws, merged, my_profile=my_profile, agent_name=self._display_name)
 
@@ -1718,6 +1836,7 @@ class ManagedAIRunner:
         *,
         hotwords_info: Optional[Dict[str, Any]] = None,
         get_repo_map_text: Optional[Callable[[], Any]] = None,
+        history_context: str = "",
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         provider = self._provider
         use_resume = bool(self._cli_session_id and provider in ("agy", "claude", "codex"))
@@ -1729,6 +1848,8 @@ class ManagedAIRunner:
             if not use_resume and get_repo_map_text is not None:
                 repo_map_text = await get_repo_map_text()
             hw_updated = bool(use_resume and hw_sig != self._last_cli_hotwords_sig)
+            get_linked = getattr(self._ws_mgr, "get_linked_repos", None)
+            linked_repos = get_linked(ws) if callable(get_linked) else []
             prompt_text = build_cli_prompt(
                 ws,
                 my_profile,
@@ -1740,6 +1861,8 @@ class ManagedAIRunner:
                 repo_map=repo_map_text,
                 hotwords_info=hotwords_info,
                 hotwords_updated=hw_updated,
+                linked_repos=linked_repos,
+                history_context=history_context,
             )
             argv, via_stdin = self._build_cli_argv(
                 provider, ws, prompt_text, use_resume=use_resume, use_schema=use_schema
@@ -1828,6 +1951,7 @@ class ManagedAIRunner:
         *,
         repo_map: str = "",
         hotwords_info: Optional[Dict[str, Any]] = None,
+        history_context: str = "",
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         cfg = self._ws_mgr.config
         ok, err = self.is_api_configured(cfg)
@@ -1836,6 +1960,8 @@ class ManagedAIRunner:
         url = normalize_chat_completions_url(str(cfg.get("ai_api_base_url", "")))
         api_key = str(cfg.get("ai_api_key", "") or "").strip()
         fast_model = str(cfg.get("ai_api_fast_model", "") or "").strip() or str(cfg.get("ai_api_model", "") or "").strip()
+        get_linked = getattr(self._ws_mgr, "get_linked_repos", None)
+        linked_repos = get_linked(ws) if callable(get_linked) else []
         messages = build_fast_api_messages(
             ws,
             my_profile,
@@ -1845,6 +1971,8 @@ class ManagedAIRunner:
             reason,
             repo_map=repo_map,
             hotwords_info=hotwords_info,
+            linked_repos=linked_repos,
+            history_context=history_context,
         )
         payload: Dict[str, Any] = {
             "model": fast_model,
@@ -1874,6 +2002,7 @@ class ManagedAIRunner:
         repo_map: str = "",
         hotwords_info: Optional[Dict[str, Any]] = None,
         fast_hints: Optional[Dict[str, Any]] = None,
+        history_context: str = "",
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         cfg = self._ws_mgr.config
         ok, err = self.is_api_configured(cfg)
@@ -1900,6 +2029,7 @@ class ManagedAIRunner:
                     repo_map=repo_map,
                     hotwords_info=hotwords_info,
                     fast_hints=fast_hints,
+                    history_context=history_context,
                 )
             except _APIHTTPError as exc:
                 low = exc.body.lower()
@@ -1911,8 +2041,10 @@ class ManagedAIRunner:
                     raise RuntimeError(f"HTTP {exc.status}：{exc.body}") from exc
 
         # Single-shot fallback enriched with automatic local keyword search
+        get_linked = getattr(self._ws_mgr, "get_linked_repos", None)
+        linked_repos = get_linked(ws) if callable(get_linked) else []
         delta_text = "\n".join(str(e.get("text", "")) for e in (new_entries or all_entries[-20:]))
-        kw_ctx = await asyncio.to_thread(gather_keyword_context, ws, delta_text)
+        kw_ctx = await asyncio.to_thread(gather_keyword_context, ws, delta_text, linked_repos=linked_repos)
         messages = build_api_messages(
             ws,
             my_profile,
@@ -1925,6 +2057,8 @@ class ManagedAIRunner:
             repo_map=repo_map,
             hotwords_info=hotwords_info,
             fast_hints=fast_hints,
+            linked_repos=linked_repos,
+            history_context=history_context,
         )
         payload: Dict[str, Any] = {
             "model": model,
@@ -1955,7 +2089,10 @@ class ManagedAIRunner:
         repo_map: str = "",
         hotwords_info: Optional[Dict[str, Any]] = None,
         fast_hints: Optional[Dict[str, Any]] = None,
+        history_context: str = "",
     ) -> Tuple[Optional[Dict[str, Any]], str]:
+        get_linked = getattr(self._ws_mgr, "get_linked_repos", None)
+        linked_repos = get_linked(ws) if callable(get_linked) else []
         messages = build_api_messages(
             ws,
             my_profile,
@@ -1967,6 +2104,8 @@ class ManagedAIRunner:
             repo_map=repo_map,
             hotwords_info=hotwords_info,
             fast_hints=fast_hints,
+            linked_repos=linked_repos,
+            history_context=history_context,
         )
         max_rounds = 6
         tool_calls_used = 0
@@ -2003,7 +2142,9 @@ class ManagedAIRunner:
                         args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
                     except Exception:
                         args = {}
-                    result_txt = await asyncio.to_thread(execute_readonly_tool, ws, fname, args)
+                    result_txt = await asyncio.to_thread(
+                        execute_readonly_tool, ws, fname, args, linked_repos=linked_repos
+                    )
                     if len(result_txt) > 12000:
                         result_txt = result_txt[:12000] + "\n... (输出已截断)"
                     tool_calls_used += 1

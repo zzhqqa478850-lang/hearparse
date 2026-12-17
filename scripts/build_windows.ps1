@@ -107,6 +107,14 @@ if ($Lite) { $env:HEARPARSE_LITE = "1" } else { Remove-Item Env:HEARPARSE_LITE -
 python -m PyInstaller --noconfirm --workpath "$BuildWorkDir" --distpath (Join-Path $RepoRoot "dist") (Join-Path $RepoRoot "installer\hearparse.spec")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 
+# Sanity-check all 3 executables exist in the onedir bundle before packaging
+foreach ($exeName in @("HearParse.exe", "hearparse-wait.exe", "hearparse-mcp.exe")) {
+  $exePath = Join-Path $DistAppDir $exeName
+  if (-not (Test-Path -LiteralPath $exePath)) {
+    throw "Expected executable missing from PyInstaller output: $exePath"
+  }
+}
+
 # Place license and third-party notices beside HearParse.exe (included in both Setup.exe and portable zip)
 foreach ($doc in @("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
   $srcDoc = Join-Path $RepoRoot $doc

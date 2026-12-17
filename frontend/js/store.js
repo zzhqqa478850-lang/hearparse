@@ -8,6 +8,8 @@ export const state = {
   analysis: { summary: "", open_questions: [], code_conflicts: [], confirmed_requirements: [], rejected_decisions: [] },
   hotwords: { workspace: "", manual: [], manual_text: "", candidates: [], effective: [] },
   repo_map: null,
+  linked_repos: [],
+  memory_ledger: null,
   prd_markdown: "",
   audio: { running: false },
   asr: {},
@@ -15,6 +17,7 @@ export const state = {
   ai_runner: null,
   hotkey: null,
   telemetry: null,
+  mcp: null,
   short_command: "",
   full_prompt: "",
 };
@@ -73,6 +76,7 @@ export const hooks = {
   renderTranscript: () => {},
   renderAnalysis: () => {},
   chipsHtml: () => "",
+  entryRefChipsHtml: () => "",
   refreshGuide: () => {},
   syncRolePickerUI: () => {},
   syncConflictOverflow: () => {},
@@ -103,6 +107,45 @@ export function escapeHtml(s) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+export function parseRepoFileRef(rawRef) {
+  const raw = String(rawRef || "").trim();
+  const m = raw.match(/^\[([^\[\]\/\\]+)\][\/\\](.+)$/);
+  if (m) {
+    return { alias: m[1].trim(), rel: m[2].trim(), raw };
+  }
+  return { alias: "", rel: raw, raw };
+}
+
+export function formatOffsetMmss(offsetSec) {
+  if (offsetSec === null || offsetSec === undefined || typeof offsetSec === "boolean") return "";
+  const sec = Number(offsetSec);
+  if (!Number.isFinite(sec) || sec < 0) return "";
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
+  return `${pad2(m)}:${pad2(s)}`;
+}
+
+export function formatEntryAnchorLabel(entryId, offsetSec = undefined) {
+  const id = parseInt(String(entryId ?? "").replace(/^#/, ""), 10);
+  if (!Number.isFinite(id) || id <= 0) return "";
+  let off = offsetSec;
+  if (off === undefined) {
+    const found = (state.transcript || []).find((e) => e && Number(e.id) === id);
+    off = found ? found.offset_sec : null;
+  }
+  const mmss = formatOffsetMmss(off);
+  return mmss ? `#${pad2(id)} · ${mmss}` : `#${pad2(id)}`;
+}
+
+export function formatHistoryShortDate(meetingDate) {
+  const raw = String(meetingDate || "").trim();
+  const m = raw.match(/^\d{4}-(\d{2}-\d{2})/);
+  return m ? m[1] : raw;
 }
 
 export function showToast(msg, tone) {

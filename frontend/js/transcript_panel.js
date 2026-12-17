@@ -1,8 +1,11 @@
 /* HearParse · Live Dual-Channel Transcript Stream & Role Picker */
-import { $, buildLinkMaps, escapeHtml, hooks, isCompactViewport, pad2, reducedMotion, showToast, state, ui } from "./store.js";
+import { $, buildLinkMaps, escapeHtml, formatOffsetMmss, hooks, isCompactViewport, pad2, reducedMotion, showToast, state, ui } from "./store.js";
 import { api } from "./api.js";
 
 export function focusTranscriptEntry(entryId) {
+  if (ui.reviewMode) {
+    hooks.exitReviewMode();
+  }
   if (isCompactViewport() && ui.compactTab !== "transcript") {
     hooks.setCompactTab("transcript");
   }
@@ -53,11 +56,14 @@ function txRowHtml(e, enter, linkedQs, grp = "single", isNewTurn = false) {
     ? `<span class="tx-link-tag">→ 关联追问 ${escapeHtml(linkedQs.map((x) => String(x).toUpperCase()).join(" / "))}</span>`
     : "";
 
+  const mmss = formatOffsetMmss(e.offset_sec);
+  const idTag = mmss ? `#${pad2(e.id)} · ${mmss}` : `#${pad2(e.id)}`;
+
   if (role === "note") {
     const cls = ["tx-row", "role-note", hasLink ? "is-linked" : "", enter ? "enter" : ""].filter(Boolean).join(" ");
     return `<article class="${cls}" data-eid="${escapeHtml(e.id)}" data-role="note" data-who="${escapeHtml(who)}">
       <div class="tx-note-pill">
-        <span class="tx-note-tag">${escapeHtml(who)} · ${escapeHtml(e.ts)} · #${pad2(e.id)}</span>
+        <span class="tx-note-tag">${escapeHtml(who)} · ${escapeHtml(e.ts)} · ${escapeHtml(idTag)}</span>
         <span class="tx-note-text">${escapeHtml(e.text)}</span>
       </div>
       ${linkHtml}
@@ -89,7 +95,7 @@ function txRowHtml(e, enter, linkedQs, grp = "single", isNewTurn = false) {
       </div>
       <span class="tx-aside">
         <span class="tx-ts-hover">${escapeHtml(e.ts)}</span>
-        <span>#${pad2(e.id)}</span>
+        <span>${escapeHtml(idTag)}</span>
       </span>
     </div>
   </article>`;

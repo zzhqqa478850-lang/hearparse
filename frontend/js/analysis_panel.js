@@ -1,7 +1,8 @@
 /* HearParse · Open Questions (FLIP), Code Conflicts, Confirmed Requirements & Rejected Decisions */
 import {
-  $, buildLinkMaps, compactAlerts, escapeHtml, hooks, icon,
-  keyC, keyD, keyQ, keyR, pad2, positionSegThumb, reducedMotion,
+  $, buildLinkMaps, compactAlerts, escapeHtml, formatEntryAnchorLabel,
+  formatHistoryShortDate, formatOffsetMmss, hooks, icon,
+  keyC, keyD, keyQ, keyR, pad2, parseRepoFileRef, positionSegThumb, reducedMotion,
   seen, showToast, state, ui, writeClipboard,
 } from "./store.js";
 import { api } from "./api.js";
@@ -121,9 +122,15 @@ export function formatCardForChat(category, item) {
   if (category === "conflict") {
     const raw = String(item.severity || "warning").toLowerCase();
     const sLbl = (raw === "error" || raw === "critical" || raw === "high") ? "严重" : (raw === "info" ? "提示" : "风险");
+    const ctype = String(item.conflict_type || "code").toLowerCase();
+    const href = item.history_ref && typeof item.history_ref === "object" ? item.history_ref : null;
+    const tag = ctype === "history_rejected"
+      ? `历史否决重提｜${sLbl}`
+      : (ctype === "history_decision" ? `推翻往期拍板｜${sLbl}` : `代码风险｜${sLbl}`);
     const detail = item.detail ? `：${item.detail}` : "";
     const fTxt = item.file ? `（${item.file}）` : "";
-    return `【代码风险｜${sLbl}】${item.title || ""}${detail}${fTxt}`;
+    const hTxt = href ? `［来源：${href.meeting_date ? `${href.meeting_date} ` : ""}${href.meeting_title || href.archive_id}］` : "";
+    return `【${tag}】${item.title || ""}${detail}${fTxt}${hTxt}`;
   }
   if (category === "rejected") {
     const reason = item.reason ? ` — 原因：${item.reason}` : "";
@@ -159,12 +166,16 @@ export function chipsHtml(files) {
   const list = (files || []).filter(Boolean);
   if (!list.length) return "";
   const ideTitle = escapeHtml(ideBtnTitle());
-  return `<div class="chips">${list.map((f) =>
-    `<span class="chip-group">` +
-      `<button class="chip" type="button" data-preview-file="${escapeHtml(f)}" title="点击只读预览源码：${escapeHtml(f)}">${icon("file")}<span>${escapeHtml(f)}</span></button>` +
+  return `<div class="chips">${list.map((f) => {
+    const parsed = parseRepoFileRef(f);
+    const repoTag = parsed.alias
+      ? `<span class="chip-repo-badge" title="关联只读仓库：${escapeHtml(parsed.alias)}">${escapeHtml(parsed.alias)}</span>`
+      : "";
+    return `<span class="chip-group">` +
+      `<button class="chip" type="button" data-preview-file="${escapeHtml(f)}" title="点击只读预览源码：${escapeHtml(f)}">${icon("file")}${repoTag}<span>${escapeHtml(parsed.rel || f)}</span></button>` +
       `<button class="chip-ide-btn" type="button" data-open-ide="${escapeHtml(f)}" title="${ideTitle}" aria-label="${ideTitle}：${escapeHtml(f)}">${icon("ext")}</button>` +
-    `</span>`
-  ).join("")}</div>`;
+    `</span>`;
+  }).join("")}</div>`;
 }
 
 export function entryRefChipsHtml(ids) {
@@ -172,9 +183,35 @@ export function entryRefChipsHtml(ids) {
     .map((n) => parseInt(String(n).replace(/^#/, ""), 10))
     .filter((n) => Number.isFinite(n) && n > 0);
   if (!list.length) return "";
-  return list.map((id) =>
-    `<button class="src-ref-btn" type="button" data-jump-eid="${id}" title="跳转到原话 #${id}">#${pad2(id)}</button>`
-  ).join("");
+  return list.map((id) => {
+    const lbl = formatEntryAnchorLabel(id) || `#${pad2(id)}`;
+    return `<button class="src-ref-btn" type="button" data-jump-eid="${id}" title="跳转到原话 ${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`;
+  }).join("");
+}
+
+function historyConflictBadgeHtml(c) {
+  const ctype = String((c && c.conflict_type) || "code").toLowerCase();
+  const href = c && c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
+  if (!href || (ctype !== "history_decision" && ctype !== "history_rejected")) return "";
+  const shortDate = formatHistoryShortDate(href.meeting_date);
+  const label = ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板";
+  const cls = ctype === "history_rejected" ? "is-rejected" : "is-decision";
+  const txt = shortDate ? `${label} · ${shortDate}` : label;
+  return `<span class="hist-badge ${cls}" title="来自历史会议：${escapeHtml(href.meeting_title || href.archive_id)}">${escapeHtml(txt)}</span>`;
+}
+
+function historyConflictFooterHtml(c) {
+  const ctype = String((c && c.conflict_type) || "code").toLowerCase();
+  const href = c && c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
+  if (!href || !href.archive_id || (ctype !== "history_decision" && ctype !== "history_rejected")) return "";
+  const title = href.meeting_title || href.archive_id;
+  const datePart = href.meeting_date ? `（${href.meeting_date}）` : "";
+  return `<div class="hist-ref-row">` +
+    `<button class="hist-ref-btn" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}" title="点击查看该历史归档的完整原结论与否决原因">` +
+      `<span>来源会议：${escapeHtml(title)}${escapeHtml(datePart)}</span>` +
+      `<span class="hist-ref-act">查看原结论 →</span>` +
+    `</button>` +
+  `</div>`;
 }
 
 function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
@@ -219,7 +256,11 @@ function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
           </span>
           <span style="display:inline-flex;align-items:center;gap:6px">
             ${stageBadgeHtml(q)}
-            ${linked ? `<button class="q-jump" type="button" data-jump-eid="${escapeHtml(linked.id)}">关联原话 ${escapeHtml(linked.ts)}</button>` : ""}
+            ${linked ? (() => {
+              const mmss = formatOffsetMmss(linked.offset_sec);
+              const lbl = mmss ? `#${pad2(linked.id)} · ${mmss}` : `关联原话 ${linked.ts}`;
+              return `<button class="q-jump" type="button" data-jump-eid="${escapeHtml(linked.id)}" title="跳转到原话 #${pad2(linked.id)}">${escapeHtml(lbl)}</button>`;
+            })() : ""}
             <button class="card-copy-btn" type="button" data-copy-card="question:${escapeHtml(q.id || "")}" title="一键复制该条追问" aria-label="复制该条追问">${icon("copy")}</button>
           </span>
         </div>
@@ -330,15 +371,20 @@ export function renderConflicts(cs) {
     const sevLabel = { critical: "严重", error: "严重", high: "高风险", warning: "警告", medium: "警告", low: "提示", info: "提示" }[raw] || (c.severity || "风险");
     const k = keyC(c);
     const isFast = c.confidence_stage === "fast";
-    return `<article class="c-card ${isHigh ? "" : "sev-warn"} ${isFast ? "is-fast-stage" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(c.id || "")}">
+    const histBadge = historyConflictBadgeHtml(c);
+    const histFoot = historyConflictFooterHtml(c);
+    const isHist = Boolean(histBadge);
+    return `<article class="c-card ${isHigh ? "" : "sev-warn"} ${isHist ? "is-history-conflict" : ""} ${isFast ? "is-fast-stage" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(c.id || "")}">
       <div class="c-top">
         <span class="pill ${isHigh ? "crimson" : "amber"}">${escapeHtml(sevLabel)}</span>
+        ${histBadge}
         <h3 class="c-title">${escapeHtml(c.title)}</h3>
         ${stageBadgeHtml(c)}
-        <button class="card-copy-btn" type="button" data-copy-card="conflict:${escapeHtml(c.id || "")}" title="一键复制该条代码冲突" aria-label="复制该条代码冲突" style="margin-left:${isFast ? "2px" : "auto"}">${icon("copy")}</button>
+        <button class="card-copy-btn" type="button" data-copy-card="conflict:${escapeHtml(c.id || "")}" title="一键复制该条冲突预警" aria-label="复制该条冲突预警" style="margin-left:${isFast ? "2px" : "auto"}">${icon("copy")}</button>
       </div>
       ${c.detail ? `<p class="c-detail">${escapeHtml(c.detail)}</p>` : ""}
       ${chipsHtml(c.file ? [c.file] : [])}
+      ${histFoot}
     </article>`;
   }).join("");
   requestAnimationFrame(syncConflictOverflow);

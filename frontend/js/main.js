@@ -17,7 +17,7 @@ import {
   scrollTranscriptToEnd, sendManual, syncRolePickerUI,
 } from "./transcript_panel.js";
 import {
-  chipsHtml, copyCardForChat, initAnalysisListeners, markFresh, primeSeen, renderAnalysis,
+  chipsHtml, copyCardForChat, entryRefChipsHtml, initAnalysisListeners, markFresh, primeSeen, renderAnalysis,
   renderCompactTabs, setCompactTab, setReqFilter, syncConflictOverflow,
   toggleConflictExpand, toggleQuestion, toggleRejectedSection, triggerAnalysis,
 } from "./analysis_panel.js";
@@ -26,29 +26,32 @@ import {
   openCodePreview, openCodePreviewInIde, openFileInIde, stepCodePreview,
 } from "./code_preview.js";
 import {
-  cancelEditReviewSummary, enterReviewMode, exitReviewMode,
+  cancelEditReviewSummary, copyAiDevContext, enterReviewMode, exitReviewMode,
   initReviewWorkbench, isReviewMode, onReviewAnalysisUpdated,
   renderReviewPrd, saveReviewSummary, startEditReviewSummary, toggleReviewMode,
 } from "./review_workbench.js";
 import {
-  appendCandidateHotword, autoCreateAntigravity, browseWorkspace,
-  checkForUpdates, clearSavedApiKey, clearSession, clearWorkspaceHotwords,
-  closeHelpPop, closeLaunchModal, closePrdDrawer, closeSessionEndModal,
-  closeSettingsModal, copyPrd, copyText, deleteArchiveItem,
-  disconnectManagedAi, dismissUpdateBanner, exportPrd,
-  handleDeleteSessionClick, initHelpPopoverListeners, isHelpPopOpen,
+  addLinkedRepo, appendCandidateHotword, autoCreateAntigravity,
+  browseLinkedRepoFolder, browseWorkspace,
+  checkForUpdates, clearMcpToken, clearSavedApiKey, clearSession, clearWorkspaceHotwords,
+  closeHelpPop, closeHistoryRefModal, closeLaunchModal, closePrdDrawer, closeSessionEndModal,
+  closeSettingsModal, copyMcpClaudeCmd, copyMcpPlainField, copyMcpQuickPrompt, copyMcpUniversalJson, copyPrd, copyText,
+  deleteArchiveItem, disconnectManagedAi, dismissUpdateBanner, exportPrd,
+  generateMcpToken, handleDeleteSessionClick, initHelpPopoverListeners, installMcpClientAction, isHelpPopOpen,
   loadArchivesList, maybePromptSessionEnd, muteAutoHotword, onApiPresetChange,
-  onPreferredIdeChange, openAgentModal, openPrdDrawer, openReviewFromStopModal,
+  onPreferredIdeChange, openAgentModal, openHistoryRefModal, openPrdDrawer, openReviewFromStopModal,
   openSessionEndModal, openSettingsModal, quickConnectAi,
-  refreshAiStatus, refreshRepoMap, renderAgentStatus, renderAiLogsAndBanner,
+  rebuildMemoryLedger, refreshAiStatus, refreshMcpClients, refreshRepoMap, removeLinkedRepo, renameLinkedRepo,
+  renderAgentStatus, renderAiLogsAndBanner,
   renderAiModalData, renderAiSettingsTab, renderAppMeta, renderMarkdown,
-  renderPrdBody, renderProfile, renderWorkspace, renderWorkspaceMeta,
-  resetTelemetryId, restoreArchiveItem, saveAiQuickSettings,
-  saveAndConnectApi, saveAndConnectCli, saveIdeSettings, saveProfile,
+  renderMcpSettingsCard, renderMemoryLedgerMeta, renderPrdBody, renderProfile, renderWorkspace, renderWorkspaceMeta,
+  resetTelemetryId, restoreArchiveItem, revealMcpClientAction, saveAiQuickSettings,
+  saveAndConnectApi, saveAndConnectCli, saveIdeSettings, saveMemoryLedgerSetting, saveProfile,
   savePromptOnStop, saveTelemetrySetting, saveWorkspaceHotwords,
-  selectAgentGuide, selectCliProvider, selectWorkspaceFromInput, stepHelpPop,
+  selectAgentGuide, selectCliProvider, selectWorkspaceFromInput, setMcpInstallTransport, setMcpManualTemplate, setMcpTransportMode, stepHelpPop,
   submitSessionAction, switchAiModalTab, switchSessionTab, switchSettingsTab,
-  testApiConn, toggleAutoConnectFromModal, toggleHelpPop, unmuteAutoHotword,
+  testApiConn, toggleAutoConnectFromModal, toggleHelpPop, toggleLinkedRepo, toggleMcpEnabled,
+  uninstallMcpClientAction, unmuteAutoHotword,
 } from "./modals.js";
 
 /* ───────── Global Render ───────── */
@@ -106,6 +109,7 @@ registerHooks({
   renderTranscript,
   renderAnalysis,
   chipsHtml,
+  entryRefChipsHtml,
   refreshGuide,
   syncRolePickerUI,
   syncConflictOverflow,
@@ -186,6 +190,21 @@ const wsHandlers = {
   archives_updated(msg) {
     state.archive_count = Number(msg.archive_count || 0);
     if ($("archTabCount")) $("archTabCount").textContent = String(state.archive_count);
+    if (msg.memory_ledger) {
+      state.memory_ledger = msg.memory_ledger;
+      renderMemoryLedgerMeta();
+    }
+  },
+  memory_ledger_updated(msg) {
+    if (msg.memory_ledger) {
+      state.memory_ledger = msg.memory_ledger;
+      renderMemoryLedgerMeta();
+    }
+  },
+  mcp_config_updated(msg) {
+    if (msg.mcp) state.mcp = msg.mcp;
+    if (msg.settings) state.settings = { ...(state.settings || {}), ...msg.settings };
+    renderMcpSettingsCard();
   },
   asr_status(msg) {
     state.asr = msg.asr;
@@ -208,6 +227,7 @@ const wsHandlers = {
   repo_map_updated(msg) {
     if (msg.repo_map) state.repo_map = msg.repo_map;
     if (msg.hotwords) state.hotwords = msg.hotwords;
+    if (Array.isArray(msg.linked_repos)) state.linked_repos = msg.linked_repos;
     renderWorkspaceMeta();
   },
   audio_status(msg) {
@@ -288,6 +308,20 @@ function initGlobalEvents() {
     if (hwMute) return muteAutoHotword(hwMute.dataset.muteHotword);
     const hwUnmute = e.target.closest("[data-unmute-hotword]");
     if (hwUnmute) return unmuteAutoHotword(hwUnmute.dataset.unmuteHotword);
+    const lrRename = e.target.closest("[data-lr-rename]");
+    if (lrRename) return renameLinkedRepo(lrRename.dataset.lrRename);
+    const lrRemove = e.target.closest("[data-lr-remove]");
+    if (lrRemove) return removeLinkedRepo(lrRemove.dataset.lrRemove);
+    const histRef = e.target.closest("[data-open-history-ref]");
+    if (histRef) return openHistoryRefModal(histRef.dataset.openHistoryRef);
+    const mcpInst = e.target.closest("[data-mcp-install]");
+    if (mcpInst) return installMcpClientAction(mcpInst.dataset.mcpInstall);
+    const mcpUninst = e.target.closest("[data-mcp-uninstall]");
+    if (mcpUninst) return uninstallMcpClientAction(mcpUninst.dataset.mcpUninstall);
+    const mcpRev = e.target.closest("[data-mcp-reveal]");
+    if (mcpRev) return revealMcpClientAction(mcpRev.dataset.mcpReveal);
+    const mcpPrompt = e.target.closest("[data-mcp-prompt]");
+    if (mcpPrompt) return copyMcpQuickPrompt(mcpPrompt.dataset.mcpPrompt);
     const ctBtn = e.target.closest("#compactTabs button[data-ctab]");
     if (ctBtn) return setCompactTab(ctBtn.dataset.ctab);
     const c = e.target.closest("[data-copy]");
@@ -305,10 +339,16 @@ function initGlobalEvents() {
     if (a) { selectAgentGuide(a.dataset.agent); }
   });
 
+  document.addEventListener("change", (e) => {
+    const lrToggle = e.target.closest("input[data-lr-toggle]");
+    if (lrToggle) return toggleLinkedRepo(lrToggle.dataset.lrToggle, lrToggle.checked);
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (isHelpPopOpen()) return closeHelpPop(true);
     if ($("rolePicker") && $("rolePicker").classList.contains("is-open")) return closeRolePicker(true);
+    if ($("historyRefModal") && $("historyRefModal").classList.contains("open")) return closeHistoryRefModal();
     if ($("sessionEndModal").classList.contains("open")) return closeSessionEndModal();
     if ($("launchModal").classList.contains("open")) return closeLaunchModal();
     if ($("settingsModal").classList.contains("open")) return closeSettingsModal();
@@ -476,20 +516,29 @@ function initDesktopTitlebar() {
 
 /* Expose callbacks invoked by HTML inline event attributes & desktop shell */
 Object.assign(window, {
+  addLinkedRepo,
   autoCreateAntigravity,
+  browseLinkedRepoFolder,
   browseWorkspace,
   cancelEditReviewSummary,
+  clearMcpToken,
   clearSavedApiKey,
   clearSession,
   clearWorkspaceHotwords,
   closeCodePreview,
   closeHelpPop,
+  closeHistoryRefModal,
   closeLaunchModal,
   closePrdDrawer,
   closeSessionEndModal,
   closeSettingsModal,
+  copyAiDevContext,
   copyCodePreviewPath,
   copyCodePreviewText,
+  copyMcpClaudeCmd,
+  copyMcpPlainField,
+  copyMcpQuickPrompt,
+  copyMcpUniversalJson,
   copyPrd,
   copyText,
   disconnectManagedAi,
@@ -499,6 +548,7 @@ Object.assign(window, {
   exitReviewMode,
   exportPrd,
   focusListenButton,
+  generateMcpToken,
   handleDeleteSessionClick,
   loadArchivesList,
   onApiPresetChange,
@@ -510,8 +560,10 @@ Object.assign(window, {
   openSessionEndModal,
   openSettingsModal,
   quickConnectAi,
+  rebuildMemoryLedger,
   refreshAiStatus,
   refreshDevices,
+  refreshMcpClients,
   refreshRepoMap,
   renderPatchSummary,
   resetTelemetryId,
@@ -521,6 +573,7 @@ Object.assign(window, {
   saveAsrSettings,
   saveAutoTrigger,
   saveIdeSettings,
+  saveMemoryLedgerSetting,
   saveProfile,
   savePromptOnStop,
   saveReviewSummary,
@@ -529,6 +582,9 @@ Object.assign(window, {
   scrollTranscriptToEnd,
   selectWorkspaceFromInput,
   sendManual,
+  setMcpInstallTransport,
+  setMcpManualTemplate,
+  setMcpTransportMode,
   startEditReviewSummary,
   stepCodePreview,
   stepHelpPop,
@@ -539,6 +595,7 @@ Object.assign(window, {
   toggleChannel,
   toggleCompactMode,
   toggleConflictExpand,
+  toggleMcpEnabled,
   togglePinTop,
   toggleRejectedSection,
   toggleReviewMode,

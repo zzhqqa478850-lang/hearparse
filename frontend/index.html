@@ -505,6 +505,7 @@
               </div>
             </div>
             <div class="rw-prd-hr">
+              <button class="btn btn-sm btn-ghost-blue" type="button" onclick="copyAiDevContext()" title="整理为结构化 Prompt（含工作区、关联仓、已定需求、冲突与已否决避坑清单），适合粘贴给网页版 AI 或无 MCP 客户端"><svg class="i"><use href="#i-bolt"/></svg>复制为 AI 研发上下文</button>
               <button class="btn btn-sm" type="button" onclick="copyPrd()"><svg class="i"><use href="#i-copy"/></svg>复制全文</button>
               <button class="btn btn-sm btn-dark" type="button" onclick="exportPrd()"><svg class="i"><use href="#i-dl"/></svg>导出到 docs/</button>
             </div>
@@ -548,6 +549,7 @@
       <div class="drawer-head">
         <div class="code-meta-bar">
           <span class="pill neutral">只读</span>
+          <span class="pill azure" id="codeDrawerRepoBadge" hidden></span>
           <h3 class="code-meta-path" id="codeDrawerTitle">源码预览</h3>
         </div>
         <div class="drawer-hr">
@@ -602,6 +604,20 @@
         </div>
         <div class="field-card">
           <div class="hw-row-between">
+            <span class="modal-label" style="margin:0">关联只读仓库（最多建议 5 个 · 跨仓联查）</span>
+            <span class="hint" id="linkedReposHint" style="margin:0">0 个已启用 · 关联仓零写入</span>
+          </div>
+          <div class="lr-list" id="linkedReposList"></div>
+          <div class="field-row lr-add-row">
+            <input class="grow" id="linkedRepoPathInput" type="text" placeholder="关联仓路径，例如 D:\projects\order-web-admin" onkeydown="if(event.key==='Enter') addLinkedRepo()" />
+            <input class="lr-alias-input" id="linkedRepoAliasInput" type="text" maxlength="40" placeholder="简短别名(可选)" onkeydown="if(event.key==='Enter') addLinkedRepo()" />
+            <button class="btn btn-sm" id="btnBrowseLinkedRepo" type="button" onclick="browseLinkedRepoFolder()"><svg class="i"><use href="#i-folder"/></svg>选目录</button>
+            <button class="btn btn-sm btn-dark" id="btnAddLinkedRepo" type="button" onclick="addLinkedRepo()">添加</button>
+          </div>
+          <span class="hint" style="margin:0">关联仓全程严格只读，不会写入任何文件；索引缓存统一存放于主工作区 <code>.meeting-copilot/linked_indexes/</code>。</span>
+        </div>
+        <div class="field-card">
+          <div class="hw-row-between">
             <label class="modal-label" for="hotwordsInput" style="margin:0">项目热词 / 术语表（纠偏同音字与中英混杂）</label>
             <span class="hint" id="hotwordsCountHint" style="margin:0">0 项自定义 · 0 项自动</span>
           </div>
@@ -631,6 +647,19 @@
             </div>
             <button class="btn btn-sm" id="btnRefreshRepoMap" type="button" onclick="refreshRepoMap()"><svg class="i"><use href="#i-refresh"/></svg>重建索引</button>
           </div>
+        </div>
+        <div class="field-card">
+          <div class="hw-row-between">
+            <div style="min-width:0">
+              <span class="modal-label" style="margin:0;display:block">跨会议历史决策账本（memory_ledger.json）</span>
+              <span class="hint mono" id="memoryLedgerMeta" style="margin:2px 0 0;display:block">自动从最近 15 场历史归档提炼，零向量库依赖</span>
+            </div>
+            <button class="btn btn-sm" id="btnRebuildMemoryLedger" type="button" onclick="rebuildMemoryLedger()"><svg class="i"><use href="#i-refresh"/></svg>重建账本</button>
+          </div>
+          <label class="check-inline" style="font-size:12px;margin-top:4px">
+            <input type="checkbox" id="chkMemoryLedger" checked onchange="saveMemoryLedgerSetting()" />
+            会中自动对照历史拍板与已否决方案，发现推翻或重提时标红预警
+          </label>
         </div>
         <div class="field-card">
           <div class="hw-row-between">
@@ -740,24 +769,133 @@
         </div>
 
         <div class="field-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <span class="modal-label" style="margin:0">隐私与匿名使用统计（免登录）</span>
-            <button class="btn btn-sm" type="button" style="height:24px;padding:0 9px;font-size:11px" onclick="resetTelemetryId()">重置匿名 ID</button>
+          <div class="hw-row-between">
+            <span class="modal-label" style="margin:0">本地只读 MCP 接入（散会直连 AI 编辑器 / 客户端写代码）</span>
+            <span class="pill green" id="mcpStatusPill" style="font-size:10.5px">已开启 · 5 个只读工具</span>
           </div>
-          <label class="check-inline">
-            <input type="checkbox" id="chkTelemetry" checked onchange="saveTelemetrySetting()" />
-            <span>允许发送匿名活跃统计（每日最多 1 次，用于统计装机与版本分布）</span>
+          <label class="check-inline" style="font-size:12px">
+            <input type="checkbox" id="chkMcpEnabled" checked onchange="toggleMcpEnabled()" />
+            启用本地只读 MCP Server（仅限 127.0.0.1 回环 + 防 DNS Rebinding，严禁写入代码）
           </label>
-          <div class="hint" id="telemetryStatusText">未配置统计端点 · 当前保持 100% 离线零联网</div>
-          <div class="hint">仅含随机生成的匿名 UUID、版本号、系统与引擎类型；<strong>绝不上传</strong>录音、转写文本、工作区路径、代码、姓名或 API Key。</div>
-          <details>
-            <summary>查看将发送的完整 JSON 示例</summary>
-            <div class="ai-log-box" id="telemetryPayloadBox" style="max-height:170px">{}</div>
+          <div class="hw-row-between" style="margin-top:2px">
+            <span class="hint" id="mcpAuthHint" style="margin:0">鉴权：免密本机回环（可选启用 Bearer Token 加强隔离）</span>
+            <span style="display:inline-flex;gap:6px;flex:none">
+              <button class="btn btn-sm" type="button" onclick="generateMcpToken()">生成/重置 Token</button>
+              <button class="btn btn-sm" id="btnClearMcpToken" type="button" onclick="clearMcpToken()" hidden>关闭鉴权</button>
+            </span>
+          </div>
+
+          <div class="mcp-sec">
+            <div class="hw-row-between" style="gap:8px;flex-wrap:wrap">
+              <span class="mcp-sec-title">本机 AI 客户端一键接入</span>
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <div class="mcp-mode-tabs" role="group" aria-label="一键写入传输模式">
+                  <button type="button" id="btnMcpInstallStdio" class="mcp-tab is-active" onclick="setMcpInstallTransport('stdio')">Stdio 推荐</button>
+                  <button type="button" id="btnMcpInstallHttp" class="mcp-tab" onclick="setMcpInstallTransport('http')">HTTP</button>
+                </div>
+                <button class="btn btn-sm" type="button" id="btnRefreshMcpClients" onclick="refreshMcpClients(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描</button>
+              </div>
+            </div>
+            <div class="hint" id="mcpInstallPolicyHint" style="margin:0">写入前自动备份 <code>*.hearparse.bak</code> 并原子替换，遇损坏 JSON 拒绝强写；写入后请重启对应客户端生效。</div>
+            <div class="mcp-restart-notice" id="mcpRestartNotice" hidden></div>
+            <div class="mcp-clients-list" id="mcpClientsList">
+              <div class="hint">正在扫描本机已安装的 AI 客户端…</div>
+            </div>
+          </div>
+
+          <div class="mcp-sec" id="mcpQuickPromptsSec">
+            <span class="mcp-sec-title">接入后快捷提示词（重启客户端后，点击复制发给 AI 对话框）</span>
+            <div class="mcp-prompt-grid">
+              <button class="mcp-prompt-btn" type="button" data-mcp-prompt="verify">
+                <span class="mcp-prompt-head"><strong>联通自检</strong><svg class="i"><use href="#i-copy"/></svg></span>
+                <span class="mcp-prompt-desc">验证 MCP 接通，列出当前会议上下文、最新 PRD 与归档列表</span>
+              </button>
+              <button class="mcp-prompt-btn" type="button" data-mcp-prompt="todo">
+                <span class="mcp-prompt-head"><strong>我的待办开工</strong><svg class="i"><use href="#i-copy"/></svg></span>
+                <span class="mcp-prompt-desc">拉取归我负责的拍板需求、关联仓库路径与原话时间戳，直接出改动方案</span>
+              </button>
+              <button class="mcp-prompt-btn" type="button" data-mcp-prompt="conflicts">
+                <span class="mcp-prompt-head"><strong>冲突与追问排查</strong><svg class="i"><use href="#i-copy"/></svg></span>
+                <span class="mcp-prompt-desc">汇总代码冲突、跨会历史冲突与未关闭追问，核对源码行号给排查建议</span>
+              </button>
+              <button class="mcp-prompt-btn" type="button" data-mcp-prompt="history">
+                <span class="mcp-prompt-head"><strong>查历史拍板</strong><svg class="i"><use href="#i-copy"/></svg></span>
+                <span class="mcp-prompt-desc">检索历史会议决策账本，回溯指定模块的往期拍板与已否决方案</span>
+              </button>
+            </div>
+          </div>
+
+          <details class="mcp-adv-details" id="mcpAdvancedDetails">
+            <summary>高级：手动复制配置（通用 JSON / Antigravity / DeepSeek Harness / Claude Code / 明文参数）</summary>
+            <div class="mcp-adv-body">
+              <div class="mcp-sec">
+                <div class="hw-row-between" style="gap:6px;flex-wrap:wrap">
+                  <div class="mcp-mode-tabs" role="group" aria-label="手动模板客户端">
+                    <button type="button" id="btnMcpTplGeneric" class="mcp-tab is-active" onclick="setMcpManualTemplate('generic')">通用 JSON</button>
+                    <button type="button" id="btnMcpTplAntigravity" class="mcp-tab" onclick="setMcpManualTemplate('antigravity')">Antigravity</button>
+                    <button type="button" id="btnMcpTplDsh" class="mcp-tab" onclick="setMcpManualTemplate('deepseek_harness')">DeepSeek Harness</button>
+                  </div>
+                  <div class="mcp-mode-tabs" role="group" aria-label="手动模板传输模式">
+                    <button type="button" id="btnMcpModeStdio" class="mcp-tab is-active" onclick="setMcpTransportMode('stdio')">Stdio</button>
+                    <button type="button" id="btnMcpModeHttp" class="mcp-tab" onclick="setMcpTransportMode('http')">HTTP</button>
+                  </div>
+                </div>
+                <div class="hint" id="mcpManualHint" style="margin:0">适用于 Cursor / Cherry Studio / Trae / Cline 等标准 mcpServers JSON 客户端。</div>
+                <pre class="mcp-code-box mono" id="mcpJsonPreview">{}</pre>
+                <div class="field-row" style="justify-content:flex-end">
+                  <button class="btn btn-sm btn-dark" type="button" id="btnCopyMcpManual" onclick="copyMcpUniversalJson()"><svg class="i"><use href="#i-copy"/></svg>复制当前模板</button>
+                </div>
+              </div>
+
+              <div class="mcp-sec">
+                <div class="hw-row-between">
+                  <span class="mcp-sec-title">Claude Code 终端命令</span>
+                  <button class="btn btn-sm" type="button" onclick="copyMcpClaudeCmd()"><svg class="i"><use href="#i-copy"/></svg>复制命令</button>
+                </div>
+                <pre class="mcp-code-box mono" id="mcpClaudeCmdPreview">claude mcp add -s user --transport http hearparse http://127.0.0.1:8765/mcp</pre>
+              </div>
+
+              <div class="mcp-sec">
+                <span class="mcp-sec-title">明文参数卡（适合 Cherry Studio 等图形填表接入）</span>
+                <div class="mcp-plain-grid">
+                  <div class="mcp-plain-row">
+                    <span class="mcp-plain-k">HTTP 端点 URL</span>
+                    <code class="mcp-plain-v mono" id="mcpPlainUrl">http://127.0.0.1:8765/mcp</code>
+                    <button class="btn btn-sm" type="button" onclick="copyMcpPlainField('url')">复制</button>
+                  </div>
+                  <div class="mcp-plain-row">
+                    <span class="mcp-plain-k">Stdio 桥接路径</span>
+                    <code class="mcp-plain-v mono" id="mcpPlainStdio">hearparse-mcp.exe</code>
+                    <button class="btn btn-sm" type="button" onclick="copyMcpPlainField('stdio')">复制</button>
+                  </div>
+                  <div class="mcp-plain-row">
+                    <span class="mcp-plain-k">Bearer Token</span>
+                    <code class="mcp-plain-v mono" id="mcpPlainToken">未启用（本机免密）</code>
+                    <button class="btn btn-sm" id="btnCopyMcpToken" type="button" onclick="copyMcpPlainField('token')" disabled>复制</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </details>
         </div>
 
         <div class="field-row" style="justify-content:flex-end">
           <button class="btn btn-dark" type="button" onclick="closeSettingsModal(); openAgentModal()"><svg class="i"><use href="#i-bolt"/></svg>配置 CLI / API Key 与连接</button>
+        </div>
+
+        <div class="telemetry-compact" id="telemetryCompactRow" hidden>
+          <div class="telemetry-compact-row">
+            <label class="telemetry-compact-check">
+              <input type="checkbox" id="chkTelemetry" checked onchange="saveTelemetrySetting()" />
+              <span>匿名统计版本分布（每日最多 1 次，不含会议、路径与代码）</span>
+            </label>
+            <button class="telemetry-link-btn" type="button" onclick="resetTelemetryId()">重置 ID</button>
+          </div>
+          <details class="telemetry-details">
+            <summary>查看状态与完整 JSON 示例</summary>
+            <div class="hint" id="telemetryStatusText" style="margin:4px 0 6px"></div>
+            <div class="ai-log-box" id="telemetryPayloadBox" style="max-height:150px">{}</div>
+          </details>
         </div>
       </div>
 
@@ -1019,6 +1157,23 @@
 
       <div class="modal-foot">
         归档包含完整转写记录、结构化分析与 PRD 草稿；「暂存保留」后随时可点「开始收听」继续追加同一场会议。
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────── Read-Only Historical Meeting Decision Detail Modal ───────── -->
+  <div class="scrim" id="historyRefModal" onclick="if(event.target===this) closeHistoryRefModal()" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="historyRefTitle" style="max-width:600px">
+      <div class="modal-head">
+        <div>
+          <h3 id="historyRefTitle">历史会议原结论</h3>
+          <span class="hint mono" id="historyRefMeta" style="display:block;margin-top:2px">只读回溯</span>
+        </div>
+        <button class="btn btn-icon" id="historyRefCloseBtn" type="button" onclick="closeHistoryRefModal()" aria-label="关闭历史结论弹窗"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="field-stack hist-detail-body" id="historyRefBody"></div>
+      <div class="modal-foot">
+        数据来自当前工作区 <code>.meeting-copilot/memory_ledger.json</code> 真实归档提炼，仅作只读核对。
       </div>
     </div>
   </div>

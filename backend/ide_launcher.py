@@ -20,7 +20,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
-from backend.workspace_tools import _safe_resolve, parse_file_reference
+from backend.workspace_tools import (
+    _safe_resolve,
+    _safe_resolve_repo,
+    format_repo_file_ref,
+    parse_file_reference,
+)
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -273,20 +278,23 @@ def open_file_in_ide(
     column: Optional[int] = None,
     preferred_ide: str = "vscode",
     custom_ide_cmd: str = "",
+    linked_repos: Any = None,
+    repo: Optional[str] = None,
     spawn_fn: Optional[Callable[[List[str], Path], None]] = None,
     open_uri_fn: Optional[Callable[[str], None]] = None,
     resolver_fn: Optional[Callable[[str], str]] = None,
 ) -> Dict[str, Any]:
-    """Validates workspace confinement and opens `raw_path` at `line` in the configured local IDE."""
+    """Validates workspace (or linked-repo) confinement and opens `raw_path` at `line` in the local IDE."""
     base_path, ref_line, _ = parse_file_reference(raw_path)
     if not base_path:
         raise ValueError("文件路径不能为空")
 
-    root = Path(workspace).expanduser().resolve()
-    try:
-        target = _safe_resolve(root, base_path)
-    except ValueError as exc:
-        raise PermissionError(str(exc)) from exc
+    resolved_alias, root, target = _safe_resolve_repo(
+        Path(workspace).expanduser().resolve(),
+        linked_repos,
+        base_path,
+        repo=repo,
+    )
 
     if not target.exists():
         raise FileNotFoundError(f"工作区内未找到文件: {base_path}")
@@ -296,6 +304,7 @@ def open_file_in_ide(
     resolved_line = max(1, int(line if (line is not None and int(line) > 0) else (ref_line or 1)))
     resolved_col = max(1, int(column if (column is not None and int(column) > 0) else 1))
     rel_posix = target.relative_to(root).as_posix()
+    display_path = format_repo_file_ref(resolved_alias, rel_posix)
 
     spawner = spawn_fn or _default_spawn
     uri_opener = open_uri_fn or _default_open_uri_or_file
@@ -318,10 +327,13 @@ def open_file_in_ide(
             "ide": "custom",
             "ide_name": "自定义编辑器",
             "method": "cli",
-            "path": rel_posix,
+            "path": display_path,
+            "rel_path": rel_posix,
+            "repo_alias": resolved_alias or "",
+            "workspace": str(root),
             "line": resolved_line,
             "argv": argv,
-            "message": f"已通过自定义命令打开 {rel_posix}:{resolved_line}",
+            "message": f"已通过自定义命令打开 {display_path}:{resolved_line}",
         }
 
     chosen_ide = ide
@@ -345,10 +357,13 @@ def open_file_in_ide(
             "ide": chosen_ide,
             "ide_name": name,
             "method": "cli",
-            "path": rel_posix,
+            "path": display_path,
+            "rel_path": rel_posix,
+            "repo_alias": resolved_alias or "",
+            "workspace": str(root),
             "line": resolved_line,
             "argv": argv,
-            "message": f"已在 {name} 中打开 {rel_posix}:{resolved_line}",
+            "message": f"已在 {name} 中打开 {display_path}:{resolved_line}",
         }
 
     # Protocol fallback for Electron editors (VS Code / Cursor / Windsurf)
@@ -362,10 +377,13 @@ def open_file_in_ide(
             "ide": chosen_ide,
             "ide_name": name,
             "method": "protocol",
-            "path": rel_posix,
+            "path": display_path,
+            "rel_path": rel_posix,
+            "repo_alias": resolved_alias or "",
+            "workspace": str(root),
             "line": resolved_line,
             "uri": uri,
-            "message": f"未检测到 {name} 命令行，已通过系统协议打开 {rel_posix}:{resolved_line}",
+            "message": f"未检测到 {name} 命令行，已通过系统协议打开 {display_path}:{resolved_line}",
         }
 
     # Final fallback: OS file association
@@ -375,7 +393,10 @@ def open_file_in_ide(
         "ide": chosen_ide,
         "ide_name": _IDE_NAME_MAP.get(chosen_ide, "系统默认应用"),
         "method": "os_default",
-        "path": rel_posix,
+        "path": display_path,
+        "rel_path": rel_posix,
+        "repo_alias": resolved_alias or "",
+        "workspace": str(root),
         "line": resolved_line,
-        "message": f"未检测到已配置的 IDE，已用系统默认程序打开 {rel_posix}（可在设置中指定编辑器或自定义命令）",
+        "message": f"未检测到已配置的 IDE，已用系统默认程序打开 {display_path}（可在设置中指定编辑器或自定义命令）",
     }

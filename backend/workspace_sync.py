@@ -10,18 +10,36 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.memory_ledger import (
+    DEFAULT_MAX_ARCHIVES,
+    empty_ledger,
+    get_ledger_summary_view,
+    load_memory_ledger,
+    remove_archive_from_ledger,
+    sync_memory_ledger,
+)
 from backend.paths import get_bundle_dir, get_config_file, get_user_data_dir
-from backend.repo_indexer import RepoIndexer, build_index_status_view
+from backend.repo_indexer import (
+    MULTI_REPO_HOTWORDS_LIMIT,
+    RepoIndexer,
+    build_index_status_view,
+    get_cached_linked_repo_statuses,
+    sync_multi_repo_index,
+)
 from backend.workspace_tools import (
     _extract_line_bounds,
     _normalize_related_files,
+    format_offset_mmss,
     item_fingerprint,
     render_prd_markdown,
+    sanitize_repo_alias,
     scan_workspace_hotword_candidates,
+    validate_repo_alias,
     write_analysis_and_prd,
 )
 
 REPO_MAP_TTL_SEC = 300.0
+MAX_LINKED_REPOS = 10
 _MAX_HOTWORD_LEN = 48
 _HOTWORD_SPLIT_RE = re.compile(r"[\r\n,，、;；]+")
 _PUNCT_STRIP_RE = re.compile(r"[\s，。！？、,.!?;；:：~～…·—\-_（）()\[\]【】\"'“”‘’「」『』《》<>]+")
@@ -193,6 +211,9 @@ class WorkspaceSyncManager:
         self._last_trigger_ts: float = 0.0
         self._cache_lock = threading.Lock()
         self._analysis_write_lock = threading.Lock()
+        self._rec_lock = threading.Lock()
+        self._rec_base_sec: float = 0.0
+        self._rec_started_monotonic: Optional[float] = None
         self._repo_map_cache: Dict[str, Dict[str, Any]] = {}
         self._repo_map_inflight: set[str] = set()
         self._candidates_cache: Dict[str, List[str]] = {}
@@ -226,6 +247,9 @@ class WorkspaceSyncManager:
                 "ai_api_fast_model": "",
                 "ai_api_enable_tools": True,
                 "ai_dual_pass_enabled": True,
+                "memory_ledger_enabled": True,
+                "mcp_enabled": True,
+                "mcp_auth_token": "",
                 "preferred_ide": "vscode",
                 "custom_ide_cmd": "",
                 "quick_hotkey": "Ctrl+Alt+L",
@@ -237,6 +261,7 @@ class WorkspaceSyncManager:
                 "dismissed_update_version": "",
                 "workspace_hotwords": {},
                 "workspace_hotwords_muted": {},
+                "workspace_linked_repos": {},
             },
         )
         # Migrate legacy faster-whisper config automatically
@@ -264,6 +289,9 @@ class WorkspaceSyncManager:
         cfg.setdefault("ai_api_fast_model", "")
         cfg.setdefault("ai_api_enable_tools", True)
         cfg.setdefault("ai_dual_pass_enabled", True)
+        cfg.setdefault("memory_ledger_enabled", True)
+        cfg.setdefault("mcp_enabled", True)
+        cfg.setdefault("mcp_auth_token", "")
         if cfg.get("preferred_ide") not in ("vscode", "cursor", "windsurf", "idea", "pycharm", "auto", "custom"):
             cfg["preferred_ide"] = "vscode"
         cfg.setdefault("custom_ide_cmd", "")
@@ -278,6 +306,8 @@ class WorkspaceSyncManager:
             cfg["workspace_hotwords"] = {}
         if not isinstance(cfg.get("workspace_hotwords_muted"), dict):
             cfg["workspace_hotwords_muted"] = {}
+        if not isinstance(cfg.get("workspace_linked_repos"), dict):
+            cfg["workspace_linked_repos"] = {}
         return cfg
 
     # ── Per-Workspace Hotwords & Persistent Incremental Repo Index ─────────
@@ -297,8 +327,8 @@ class WorkspaceSyncManager:
         *,
         force_rebuild: bool = False,
     ) -> Tuple[Dict[str, Any], List[str]]:
-        indexer = RepoIndexer(ws)
-        raw_index = indexer.sync(force_rebuild=force_rebuild)
+        linked = self.get_linked_repos(ws)
+        raw_index = sync_multi_repo_index(ws, linked, force_rebuild=force_rebuild)
         status_view = build_index_status_view(raw_index)
         summary_text = str(raw_index.get("summary_text") or "")
         auto_hotwords = list(raw_index.get("hotwords_auto") or [])
@@ -308,6 +338,264 @@ class WorkspaceSyncManager:
             self._repo_map_cache[key] = entry
             self._candidates_cache[key] = auto_hotwords
         return repo_map, auto_hotwords
+
+    # ── Per-Workspace Linked Read-Only Repositories (Multi-Repo v1.3) ──────
+    def _invalidate_index_cache(self, key: str) -> None:
+        with self._cache_lock:
+            self._repo_map_cache.pop(key, None)
+            self._candidates_cache.pop(key, None)
+
+    def _get_raw_linked_repos_for_key(self, key: str) -> List[Dict[str, Any]]:
+        lr_map = self.config.get("workspace_linked_repos")
+        if not isinstance(lr_map, dict):
+            return []
+        raw_list: Any = None
+        if key in lr_map:
+            raw_list = lr_map[key]
+        else:
+            for raw_k, raw_v in lr_map.items():
+                try:
+                    if _workspace_config_key(raw_k) == key:
+                        raw_list = raw_v
+                        break
+                except OSError:
+                    continue
+        if not isinstance(raw_list, list):
+            return []
+
+        out: List[Dict[str, Any]] = []
+        seen_paths: set[str] = {key}
+        seen_aliases: set[str] = set()
+        for item in raw_list:
+            if not isinstance(item, dict):
+                continue
+            raw_path = str(item.get("path") or "").strip()
+            raw_alias = str(item.get("alias") or "").strip()
+            if not raw_path:
+                continue
+            try:
+                resolved = Path(raw_path).expanduser().resolve()
+                p_key = _workspace_config_key(resolved)
+                alias = validate_repo_alias(raw_alias) if raw_alias else sanitize_repo_alias(resolved.name)
+            except (ValueError, OSError):
+                continue
+            if p_key in seen_paths or alias.lower() in seen_aliases:
+                continue
+            seen_paths.add(p_key)
+            seen_aliases.add(alias.lower())
+            out.append({
+                "alias": alias,
+                "path": str(resolved),
+                "enabled": bool(item.get("enabled", True)),
+            })
+            if len(out) >= MAX_LINKED_REPOS:
+                break
+        return out
+
+    def _set_linked_repos_for_key(self, key: str, items: List[Dict[str, Any]]) -> None:
+        lr_map = self.config.get("workspace_linked_repos")
+        if not isinstance(lr_map, dict):
+            lr_map = {}
+        for existing_k in [k for k in list(lr_map.keys()) if k != key]:
+            try:
+                if _workspace_config_key(existing_k) == key:
+                    lr_map.pop(existing_k, None)
+            except OSError:
+                pass
+        if items:
+            lr_map[key] = items
+        else:
+            lr_map.pop(key, None)
+        self.config["workspace_linked_repos"] = lr_map
+
+    def _validate_linked_repos_list(
+        self,
+        main_ws: Path,
+        raw_repos: Any,
+        *,
+        require_existing: bool = True,
+    ) -> List[Dict[str, Any]]:
+        if not isinstance(raw_repos, list):
+            raise ValueError("关联仓库列表格式无效")
+        if len(raw_repos) > MAX_LINKED_REPOS:
+            raise ValueError(f"最多允许绑定 {MAX_LINKED_REPOS} 个关联只读仓库")
+
+        main_key = _workspace_config_key(main_ws)
+        seen_paths: set[str] = set()
+        seen_aliases: set[str] = set()
+        cleaned: List[Dict[str, Any]] = []
+
+        for entry in raw_repos:
+            if not isinstance(entry, dict):
+                raise ValueError("关联仓库条目格式无效")
+            raw_path = str(entry.get("path") or "").strip()
+            if not raw_path:
+                raise ValueError("关联仓库路径不能为空")
+            try:
+                resolved = Path(raw_path).expanduser().resolve()
+            except OSError as exc:
+                raise ValueError(f"关联仓库路径无效: {raw_path}") from exc
+
+            enabled = bool(entry.get("enabled", True))
+            if require_existing and enabled and not resolved.is_dir():
+                raise ValueError(f"关联仓库目录不存在: {resolved}")
+
+            repo_key = _workspace_config_key(resolved)
+            if repo_key == main_key:
+                raise ValueError("不能将当前主工作区自身添加为关联只读仓库")
+            if repo_key in seen_paths:
+                raise ValueError(f"不能重复添加相同路径的关联仓库: {resolved}")
+            seen_paths.add(repo_key)
+
+            raw_alias = str(entry.get("alias") or "").strip()
+            if raw_alias:
+                alias = validate_repo_alias(raw_alias)
+            else:
+                base_alias = sanitize_repo_alias(resolved.name)
+                alias = base_alias
+                suffix = 2
+                while alias.lower() in seen_aliases:
+                    alias = f"{base_alias[:36]}-{suffix}"
+                    suffix += 1
+
+            if alias.lower() in seen_aliases:
+                raise ValueError(f"仓库别名 `{alias}` 重复，请使用不同的别名")
+            seen_aliases.add(alias.lower())
+
+            cleaned.append({
+                "alias": alias,
+                "path": str(resolved),
+                "enabled": enabled,
+            })
+
+        return cleaned
+
+    def get_linked_repos(self, workspace: Optional[Path] = None) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            return []
+        return self._get_raw_linked_repos_for_key(_workspace_config_key(ws))
+
+    def get_linked_repos_with_status(self, workspace: Optional[Path] = None) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            return []
+        configured = self.get_linked_repos(ws)
+        if not configured:
+            return []
+        key = _workspace_config_key(ws)
+        with self._cache_lock:
+            cached = self._repo_map_cache.get(key)
+        cached_list = (cached or {}).get("linked_repos") if isinstance(cached, dict) else None
+        if isinstance(cached_list, list) and len(cached_list) == len(configured):
+            by_alias = {str(x.get("alias") or ""): x for x in cached_list if isinstance(x, dict)}
+            if all(
+                c["alias"] in by_alias
+                and bool(by_alias[c["alias"]].get("enabled")) == bool(c["enabled"])
+                and _workspace_config_key(by_alias[c["alias"]].get("path") or "") == _workspace_config_key(c["path"])
+                for c in configured
+            ):
+                return [dict(by_alias[c["alias"]]) for c in configured]
+        return get_cached_linked_repo_statuses(ws, configured)
+
+    def set_linked_repos(
+        self,
+        repos: List[Dict[str, Any]],
+        workspace: Optional[Path] = None,
+        *,
+        require_existing: bool = True,
+    ) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        key = _workspace_config_key(ws)
+        cleaned = self._validate_linked_repos_list(ws, repos, require_existing=require_existing)
+        self._set_linked_repos_for_key(key, cleaned)
+        self.save_config()
+        self._invalidate_index_cache(key)
+        return cleaned
+
+    def add_linked_repo(
+        self,
+        path: str,
+        alias: str = "",
+        enabled: bool = True,
+        workspace: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        raw_path = str(path or "").strip()
+        if not raw_path:
+            raise ValueError("关联仓库路径不能为空")
+        resolved = Path(raw_path).expanduser().resolve()
+        if not resolved.is_dir():
+            raise ValueError(f"关联仓库目录不存在: {resolved}")
+        current = self.get_linked_repos(ws)
+        updated = [*current, {"alias": str(alias or "").strip(), "path": str(resolved), "enabled": bool(enabled)}]
+        return self.set_linked_repos(updated, ws, require_existing=False)
+
+    def toggle_linked_repo(
+        self,
+        alias: str,
+        enabled: bool,
+        workspace: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        target_alias = str(alias or "").strip()
+        current = self.get_linked_repos(ws)
+        matched = False
+        updated: List[Dict[str, Any]] = []
+        for item in current:
+            row = dict(item)
+            if row["alias"] == target_alias:
+                row["enabled"] = bool(enabled)
+                matched = True
+            updated.append(row)
+        if not matched:
+            raise KeyError(f"未找到关联仓库: {target_alias}")
+        return self.set_linked_repos(updated, ws, require_existing=bool(enabled))
+
+    def rename_linked_repo(
+        self,
+        alias: str,
+        new_alias: str,
+        workspace: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        old_a = str(alias or "").strip()
+        validated_new = validate_repo_alias(new_alias)
+        current = self.get_linked_repos(ws)
+        matched = False
+        updated: List[Dict[str, Any]] = []
+        for item in current:
+            row = dict(item)
+            if row["alias"] == old_a:
+                row["alias"] = validated_new
+                matched = True
+            updated.append(row)
+        if not matched:
+            raise KeyError(f"未找到关联仓库: {old_a}")
+        return self.set_linked_repos(updated, ws, require_existing=False)
+
+    def remove_linked_repo(
+        self,
+        alias: str,
+        workspace: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        ws = self._resolve_workspace(workspace)
+        if not ws:
+            raise ValueError("请先选择一个项目工作区")
+        target_alias = str(alias or "").strip()
+        current = self.get_linked_repos(ws)
+        updated = [item for item in current if item["alias"] != target_alias]
+        if len(updated) == len(current):
+            raise KeyError(f"未找到关联仓库: {target_alias}")
+        return self.set_linked_repos(updated, ws, require_existing=False)
 
     def schedule_workspace_index(self, workspace: Optional[Path] = None, force: bool = False) -> None:
         """Silently warms/syncs the persistent incremental index & deep hotwords in a daemon thread."""
@@ -403,9 +691,16 @@ class WorkspaceSyncManager:
         if not allow_sync:
             # Fast-path: load cached metadata from disk immediately while triggering background incremental sync
             disk_status = RepoIndexer(ws).get_cached_status()
+            linked_statuses = get_cached_linked_repo_statuses(ws, self.get_linked_repos(ws))
+            enabled_linked = [r for r in linked_statuses if r.get("enabled") and r.get("exists", True)]
             self.schedule_workspace_index(ws, force=refresh)
             if disk_status is not None:
-                return {**disk_status, "text": ""}
+                return {
+                    **disk_status,
+                    "linked_repo_count": len(enabled_linked),
+                    "linked_repos": linked_statuses,
+                    "text": "",
+                }
             return {
                 "workspace": str(ws),
                 "ready": False,
@@ -418,6 +713,8 @@ class WorkspaceSyncManager:
                 "table_count": 0,
                 "hotwords_auto_count": 0,
                 "hotwords_auto": [],
+                "linked_repo_count": len(enabled_linked),
+                "linked_repos": linked_statuses,
                 "truncated": False,
                 "chars": 0,
                 "updated_at": "",
@@ -519,7 +816,7 @@ class WorkspaceSyncManager:
         effective = (manual + extra_auto)[:80]
         return {
             "workspace": str(ws),
-            "auto": active_auto[:36],
+            "auto": active_auto[:MULTI_REPO_HOTWORDS_LIMIT],
             "muted": muted,
             "manual": manual,
             "manual_text": "\n".join(manual),
@@ -653,6 +950,9 @@ class WorkspaceSyncManager:
             "ai_api_key_masked": masked,
             "ai_api_enable_tools": bool(self.config.get("ai_api_enable_tools", True)),
             "ai_dual_pass_enabled": bool(self.config.get("ai_dual_pass_enabled", True)),
+            "memory_ledger_enabled": bool(self.config.get("memory_ledger_enabled", True)),
+            "mcp_enabled": bool(self.config.get("mcp_enabled", True)),
+            "mcp_auth_token_set": bool(str(self.config.get("mcp_auth_token", "") or "").strip()),
             "preferred_ide": str(self.config.get("preferred_ide", "vscode") or "vscode"),
             "custom_ide_cmd": str(self.config.get("custom_ide_cmd", "") or ""),
             "quick_hotkey": self.config.get("quick_hotkey", "Ctrl+Alt+L"),
@@ -683,6 +983,8 @@ class WorkspaceSyncManager:
             "ai_auto_connect",
             "ai_api_enable_tools",
             "ai_dual_pass_enabled",
+            "memory_ledger_enabled",
+            "mcp_enabled",
             "prompt_on_stop",
             "telemetry_enabled",
         }
@@ -705,6 +1007,8 @@ class WorkspaceSyncManager:
             "ai_api_fast_model",
             "ai_api_enable_tools",
             "ai_dual_pass_enabled",
+            "memory_ledger_enabled",
+            "mcp_enabled",
             "preferred_ide",
             "custom_ide_cmd",
             "quick_hotkey",
@@ -744,6 +1048,11 @@ class WorkspaceSyncManager:
             if new_key and new_key != "__KEEP__":
                 self.config["ai_api_key"] = new_key
 
+        if updates.get("clear_mcp_auth_token"):
+            self.config["mcp_auth_token"] = ""
+        elif "mcp_auth_token" in updates and updates["mcp_auth_token"] is not None:
+            self.config["mcp_auth_token"] = str(updates["mcp_auth_token"]).strip()[:128]
+
         if "auto_trigger_enabled" in updates and updates["auto_trigger_enabled"] is not None:
             self.auto_trigger_enabled = bool(updates["auto_trigger_enabled"])
         if "workspace_hotwords" in updates and updates["workspace_hotwords"] is not None and self.current_workspace:
@@ -753,6 +1062,118 @@ class WorkspaceSyncManager:
         if profile_changed:
             self.sync_profile_to_workspace()
         return self.config
+
+    # ── Cross-Meeting Memory Ledger & Continuous Recording Clock (v1.3) ────
+    def get_memory_ledger(
+        self,
+        workspace: Optional[Path] = None,
+        *,
+        auto_sync: bool = True,
+    ) -> Dict[str, Any]:
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            return empty_ledger()
+        return load_memory_ledger(ws, auto_sync=auto_sync, max_archives=DEFAULT_MAX_ARCHIVES)
+
+    def get_memory_ledger_view(
+        self,
+        workspace: Optional[Path] = None,
+        *,
+        archive_id: Optional[str] = None,
+        auto_sync: bool = True,
+    ) -> Dict[str, Any]:
+        ledger = self.get_memory_ledger(workspace, auto_sync=auto_sync)
+        view = get_ledger_summary_view(ledger, archive_id=archive_id)
+        view["enabled"] = bool(self.config.get("memory_ledger_enabled", True))
+        return view
+
+    def get_memory_ledger_status(self, workspace: Optional[Path] = None) -> Dict[str, Any]:
+        """Lightweight summary metadata for UI/state snapshots (omits full decisions list)."""
+        view = self.get_memory_ledger_view(workspace, auto_sync=False)
+        return {
+            "enabled": bool(self.config.get("memory_ledger_enabled", True)),
+            "schema_version": view["schema_version"],
+            "updated_at": view["updated_at"],
+            "source_archive_count": view["source_archive_count"],
+            "decision_count": view["decision_count"],
+            "requirement_count": view["requirement_count"],
+            "rejected_count": view["rejected_count"],
+        }
+
+    def rebuild_memory_ledger(self, workspace: Optional[Path] = None) -> Dict[str, Any]:
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            raise ValueError("请先选择一个有效的工作区")
+        ledger = sync_memory_ledger(ws, max_archives=DEFAULT_MAX_ARCHIVES, force_rebuild=True)
+        view = get_ledger_summary_view(ledger)
+        view["enabled"] = bool(self.config.get("memory_ledger_enabled", True))
+        return view
+
+    def schedule_memory_ledger_sync(self, workspace: Optional[Path] = None) -> None:
+        ws = self._resolve_workspace(workspace)
+        if not ws or not ws.is_dir():
+            return
+
+        def _worker() -> None:
+            try:
+                sync_memory_ledger(ws, max_archives=DEFAULT_MAX_ARCHIVES, force_rebuild=False)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="memory-ledger-sync").start()
+
+    def _load_session_recorded_sec(self) -> float:
+        if not self.copilot_dir:
+            return 0.0
+        sdata = _read_json(self.copilot_dir / "session.json", {})
+        if not isinstance(sdata, dict):
+            return 0.0
+        try:
+            val = float(sdata.get("recorded_duration_sec") or 0.0)
+            return max(0.0, val)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _save_session_recorded_sec(self, total_sec: float) -> None:
+        if not self.copilot_dir:
+            return
+        session_file = self.copilot_dir / "session.json"
+        sdata = _read_json(session_file, {})
+        if not isinstance(sdata, dict):
+            sdata = {}
+        sdata["recorded_duration_sec"] = round(max(0.0, float(total_sec)), 2)
+        sdata["updated_at"] = _now_iso()
+        _atomic_write_json(session_file, sdata)
+
+    def mark_recording_started(self, *, now_monotonic: Optional[float] = None) -> float:
+        """Starts/resumes the session's cumulative recording clock without resetting prior duration."""
+        now_m = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._rec_lock:
+            if self._rec_started_monotonic is not None:
+                return self._rec_base_sec + max(0.0, now_m - self._rec_started_monotonic)
+            self._rec_base_sec = self._load_session_recorded_sec()
+            self._rec_started_monotonic = now_m
+            return self._rec_base_sec
+
+    def mark_recording_stopped(self, *, now_monotonic: Optional[float] = None) -> float:
+        """Pauses/stops the session's cumulative recording clock and persists total seconds to session.json."""
+        now_m = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._rec_lock:
+            if self._rec_started_monotonic is not None:
+                self._rec_base_sec += max(0.0, now_m - self._rec_started_monotonic)
+                self._rec_started_monotonic = None
+            total = self._rec_base_sec
+        self._save_session_recorded_sec(total)
+        return total
+
+    def get_current_recording_offset_sec(self, *, now_monotonic: Optional[float] = None) -> Optional[int]:
+        """Returns current cumulative recording offset in integer seconds, or None when not actively recording."""
+        now_m = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._rec_lock:
+            if self._rec_started_monotonic is None:
+                return None
+            total = self._rec_base_sec + max(0.0, now_m - self._rec_started_monotonic)
+        return max(0, int(total))
 
     @property
     def copilot_dir(self) -> Optional[Path]:
@@ -782,6 +1203,7 @@ class WorkspaceSyncManager:
                     "created_at": _now_iso(),
                     "updated_at": _now_iso(),
                     "conversation_id": "",
+                    "recorded_duration_sec": 0.0,
                 },
             )
 
@@ -836,12 +1258,15 @@ class WorkspaceSyncManager:
                 encoding="utf-8",
             )
 
-        # Restore entry counter from existing transcript
+        # Restore entry counter & cumulative recording clock from existing session
         entries = self.get_transcript()
         self.entry_counter = entries[-1]["id"] if entries else 0
         self._entries_since_trigger = 0
         self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
+        with self._rec_lock:
+            self._rec_base_sec = self._load_session_recorded_sec()
+            self._rec_started_monotonic = None
 
         # Save to recent workspaces
         recent: List[str] = [p for p in self.config.get("recent_workspaces", []) if p != str(target)]
@@ -850,8 +1275,9 @@ class WorkspaceSyncManager:
         self.config["current_workspace"] = str(target)
         self.save_config()
 
-        # Warm lightweight Repo Map & auto-scanned glossary candidates silently in background
+        # Warm lightweight Repo Map & cross-meeting memory ledger silently in background
         self.schedule_workspace_index(target)
+        self.schedule_memory_ledger_sync(target)
 
         return self.get_state_snapshot()
 
@@ -861,6 +1287,7 @@ class WorkspaceSyncManager:
         text: str,
         source: str = "asr",
         is_me: Optional[bool] = None,
+        offset_sec: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         text = text.strip()
         if not text or not self.copilot_dir:
@@ -875,12 +1302,27 @@ class WorkspaceSyncManager:
         speaker_label = profile["display_label"] if resolved_is_me else speaker
         speaker_role = "me" if resolved_is_me else ("other" if speaker in ("对方发言", "飞书语音") else "note")
 
+        resolved_offset: Optional[int] = None
+        if offset_sec is not None and not isinstance(offset_sec, bool):
+            try:
+                val = int(offset_sec)
+                if val >= 0:
+                    resolved_offset = val
+            except (TypeError, ValueError):
+                resolved_offset = None
+        elif source == "asr":
+            resolved_offset = self.get_current_recording_offset_sec()
+            if resolved_offset is not None:
+                # Persist cumulative progress so an unexpected restart resumes continuously
+                self._save_session_recorded_sec(float(resolved_offset))
+
         low_signal = is_low_signal_utterance(text, source=source)
         self.entry_counter += 1
         entry = {
             "id": self.entry_counter,
             "ts": datetime.now().strftime("%H:%M:%S"),
             "full_ts": _now_iso(),
+            "offset_sec": resolved_offset,
             "speaker": speaker_label,
             "is_me": resolved_is_me,
             "speaker_role": speaker_role,
@@ -894,8 +1336,10 @@ class WorkspaceSyncManager:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
         md_path = self.copilot_dir / "live_transcript.md"
+        mmss = format_offset_mmss(resolved_offset)
+        ts_part = f"{entry['ts']} · {mmss}" if mmss else entry["ts"]
         with md_path.open("a", encoding="utf-8") as f:
-            f.write(f"- **[{entry['ts']}] [{speaker_label}]** {text}\n")
+            f.write(f"- **[{ts_part}] [{speaker_label}]** {text}\n")
 
         if low_signal:
             self._filtered_entries_since_trigger += 1
@@ -1017,6 +1461,10 @@ class WorkspaceSyncManager:
         self._entries_since_trigger = 0
         self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
+        with self._rec_lock:
+            self._rec_base_sec = 0.0
+            self._rec_started_monotonic = None
+        self._save_session_recorded_sec(0.0)
 
     def clear_session(
         self,
@@ -1040,12 +1488,15 @@ class WorkspaceSyncManager:
 
         archived_id = ""
         if act == "archive" and has_content:
+            # Flush any active recording clock before copying session.json into the archive
+            if self._rec_started_monotonic is not None:
+                self.mark_recording_stopped()
             archive_dir = self.copilot_dir / "archive"
             archive_dir.mkdir(parents=True, exist_ok=True)
             archived_id = self._next_archive_id(archive_dir)
             slot = archive_dir / archived_id
             slot.mkdir(parents=True, exist_ok=True)
-            for fname in ("live_transcript.md", "transcript.jsonl", "analysis.json", "PRD_draft.md"):
+            for fname in ("live_transcript.md", "transcript.jsonl", "analysis.json", "PRD_draft.md", "session.json"):
                 src = self.copilot_dir / fname
                 if src.exists():
                     (slot / fname).write_bytes(src.read_bytes())
@@ -1068,6 +1519,11 @@ class WorkspaceSyncManager:
                 "exported_prd_path": exported_path,
             }
             _atomic_write_json(slot / "meta.json", meta)
+            # Incrementally refresh project-level cross-meeting memory ledger
+            try:
+                sync_memory_ledger(self.current_workspace, max_archives=DEFAULT_MAX_ARCHIVES, force_rebuild=False)
+            except Exception:
+                pass
 
         summary_msg = (
             "已删除上次会议记录，等待新的语音输入..."
@@ -1170,6 +1626,11 @@ class WorkspaceSyncManager:
             if fp.is_file():
                 fp.unlink()
                 removed = True
+        if removed and self.current_workspace:
+            try:
+                remove_archive_from_ledger(self.current_workspace, aid, max_archives=DEFAULT_MAX_ARCHIVES)
+            except Exception:
+                pass
         return removed
 
     def restore_archive(self, archive_id: str, archive_current: bool = True) -> Dict[str, Any]:
@@ -1199,6 +1660,26 @@ class WorkspaceSyncManager:
         self._entries_since_trigger = 0
         self._filtered_entries_since_trigger = 0
         self._last_trigger_ts = time.time()
+
+        # Restore cumulative recording duration from archived session.json (or max offset_sec; 0.0 for v1.2 archives)
+        restored_dur = 0.0
+        if is_folder and (slot / "session.json").is_file():
+            arch_s = _read_json(slot / "session.json", {})
+            if isinstance(arch_s, dict):
+                try:
+                    restored_dur = max(0.0, float(arch_s.get("recorded_duration_sec") or 0.0))
+                except (TypeError, ValueError):
+                    restored_dur = 0.0
+        if restored_dur <= 0.0:
+            max_off = max(
+                (int(e["offset_sec"]) for e in entries if isinstance(e.get("offset_sec"), (int, float)) and not isinstance(e.get("offset_sec"), bool) and int(e["offset_sec"]) >= 0),
+                default=0,
+            )
+            restored_dur = float(max_off)
+        with self._rec_lock:
+            self._rec_base_sec = restored_dur
+            self._rec_started_monotonic = None
+        self._save_session_recorded_sec(restored_dur)
         return self.get_state_snapshot()
 
     def get_transcript(self, limit: int = 300) -> List[Dict[str, Any]]:
@@ -1241,6 +1722,10 @@ class WorkspaceSyncManager:
         data.setdefault("confirmed_requirements", [])
         data.setdefault("rejected_decisions", [])
         data.setdefault("deleted_fingerprints", [])
+        for c in data["code_conflicts"]:
+            if isinstance(c, dict):
+                c.setdefault("conflict_type", "code")
+                c.setdefault("history_ref", None)
         return data
 
     def _next_item_id(self, items: List[Dict[str, Any]], prefix: str) -> str:
@@ -1655,4 +2140,6 @@ class WorkspaceSyncManager:
             "archive_count": len(self.list_archives()),
             "hotwords": self.get_workspace_hotwords(allow_sync_scan=False),
             "repo_map": self.get_repo_map_status(),
+            "linked_repos": self.get_linked_repos_with_status(),
+            "memory_ledger": self.get_memory_ledger_status(),
         }

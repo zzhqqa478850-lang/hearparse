@@ -4,10 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>听析 HearParse — 开会听需求，实时查代码</title>
-  <meta name="description" content="听析是免机器人、全离线的本地代码级会议副驾：实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式核对你的本地代码库，2–4 秒预警冲突与 P0 追问，会后在审定台一键拍板导出 PRD。语音识别在本地完成，音频默认不上传。" />
+  <meta name="description" content="听析是免机器人、全离线的本地代码级会议副驾：实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式联查多仓库代码与跨会议历史记忆，2–4 秒预警冲突与 P0 追问，会后审定台一键拍板导出 PRD，并通过本地只读 MCP 一键接入 Antigravity / DeepSeek Harness / Cursor / Claude 等客户端直接写代码。" />
   <meta name="theme-color" content="#e6ebf2" />
   <meta property="og:title" content="听析 HearParse — 开会听需求，实时查代码" />
-  <meta property="og:description" content="免机器人、全离线的本地代码级会议副驾。实时旁听语音会议并严格只读核对本地代码库，2–4 秒预警冲突与 P0 追问，会后审定台一键拍板导出 PRD。" />
+  <meta property="og:description" content="免机器人、全离线的本地代码级会议副驾。多仓库只读联查、跨会议历史冲突预警、原话时间戳溯源，支持本地只读 MCP 一键接入主流 AI 编辑器。" />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="assets/shots/app-overview.webp" />
   <link rel="icon" href="assets/icons/favicon.ico" sizes="any" />
@@ -54,19 +54,19 @@
     <!-- ============ 首屏 ============ -->
     <section class="hero" id="top" aria-labelledby="heroTitle">
       <div class="wrap hero-copy">
-        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.2</span></p>
+        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.3</span></p>
         <h1 id="heroTitle">开会听需求，<br />实时查代码。</h1>
         <p class="hero-lead">
-          听析是免机器人、全离线的本地代码级会议副驾。实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式核对你的本地代码库——2–4 秒预警冲突与 P0 追问，会后在审定台一键拍板导出 PRD。
+          听析是免机器人、全离线的本地代码级会议副驾。实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式联查多仓库代码与历史会议记忆——2–4 秒预警冲突与 P0 追问，散会通过本地 MCP 一键接入你的 AI 编辑器直接写代码。
         </p>
         <div class="hero-cta">
-          <a class="pill pill-lg" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.2.0-win-x64-Setup.exe" data-dl="primary" id="heroDownload">
+          <a class="pill pill-lg" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-Setup.exe" data-dl="primary" id="heroDownload">
             <span data-dl-label>下载 Windows 版</span>
           </a>
           <a class="link-more" href="#how">看它如何在会上抓冲突<span aria-hidden="true"> ›</span></a>
         </div>
         <p class="hero-meta" id="heroMeta">
-          <span data-rel="version-full">v1.2.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">215 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
+          <span data-rel="version-full">v1.3.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">217 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
         </p>
       </div>
 
@@ -80,7 +80,7 @@
           <img class="window-img" src="assets/shots/app-overview.webp" width="1440" height="900"
                alt="听析桌面端主界面：左侧是对话气泡形式的实时转写，中间是待向对方追问的问题，右侧是代码冲突预警和已明确的需求列表。" />
         </div>
-        <figcaption class="shot-note">听析 HearParse v1.2 界面截图（脱敏演示数据）：左侧双路实时转写，中右栏快慢双通道代码冲突与追问，停录可一键切入宽屏 PRD 审定台。</figcaption>
+        <figcaption class="shot-note">听析 HearParse v1.3 界面截图（脱敏演示数据）：支持多仓库只读联查、跨会议历史冲突预警、#编号·mm:ss 时间戳溯源，以及本地 MCP 一键接入 AI 编辑器。</figcaption>
       </figure>
     </section>
 
@@ -158,9 +158,9 @@
         <article class="step" id="step-3" data-step="3">
           <div class="step-copy">
             <p class="step-no">03</p>
-            <h3>快慢双通道查库，当场抓冲突、一键跳 IDE</h3>
-            <p>托管本机已登录的 AI 编程 CLI（免 Key），或直连 DeepSeek 等接口与本地 Ollama。</p>
-            <p class="step-aside">API 模式下 2–4 秒先凭增量索引秒出初步预警卡片，后台异步深查补齐精确行号；点击源码标签可就地只读预览，或一键在 VS Code / Cursor / IDEA 中跳到对应行。</p>
+            <h3>多仓联查 + 跨会记忆，当场抓冲突</h3>
+            <p>支持挂载多个关联只读业务仓（关联仓零写入），同步对照历史会议决策账本与当前源码。</p>
+            <p class="step-aside">API 模式下 2–4 秒先凭增量索引秒出预警卡片，推翻往期拍板或重提已否决方案自动标红回溯；点击 <code>[alias]/path:line</code> 源码标签可就地只读预览，或一键跳进本地 IDE 对应行。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-conflicts.webp" width="418" height="295" loading="lazy"
@@ -171,8 +171,8 @@
         <article class="step" id="step-4" data-step="4">
           <div class="step-copy">
             <p class="step-no">04</p>
-            <h3>会后审定台拍板，PRD 所见即所得</h3>
-            <p>停录后一键进入宽屏两栏审定台：快捷修改需求归属（归我 / 他人 / 待认领）、把「待确认追问」一键转为「已明确需求」或「已否决方案」、行内编辑与单条复制发群。人工修改自带防覆盖保护，右侧实时渲染并一键导出 <code>PRD_draft.md</code> 到 <code>docs/</code>。</p>
+            <h3>审定台拍板 + MCP 一键直连写代码</h3>
+            <p>停录进入宽屏两栏审定台修改归属、追问转需求/否决并导出带 <code>#编号 · mm:ss</code> 溯源的 PRD；内置本地只读 MCP Server 与 <code>hearparse-mcp.exe</code>，支持在设置页一键写入 Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude 等客户端，附带 4 张快捷提示词卡片，散会直接开工。</p>
           </div>
           <div class="step-media media-card">
             <img src="assets/shots/app-reqs.webp" width="418" height="333" loading="lazy"
@@ -199,19 +199,19 @@
         </article>
 
         <article class="tile tile-agents">
-          <h3>双引擎一键直连 AI，不交二次订阅费</h3>
-          <p>免切窗口后台托管本机已登录 CLI（免 API Key），或直连主流 API（支持快慢双通道与可选快模型）及免费本地 Ollama；也保留手动复制接入。</p>
-          <ul class="agent-list" aria-label="支持的 AI 引擎与助手">
-            <li>Antigravity CLI</li><li>Claude Code</li><li>Codex</li><li>DeepSeek</li><li>Ollama</li><li>LM Studio</li>
+          <h3>本地只读 MCP 一键接入，散会直连写代码</h3>
+          <p>自动扫描本机 6 大 AI 客户端并一键安全写入（自动备份 <code>.hearparse.bak</code>），支持 Stdio / HTTP 双通道与 4 张快捷提示词；同时托管本机 CLI 与直连 API / Ollama。</p>
+          <ul class="agent-list" aria-label="支持的 AI 引擎与 MCP 客户端">
+            <li>Antigravity</li><li>DeepSeek Harness</li><li>Cursor</li><li>Windsurf</li><li>Claude Code</li><li>Ollama</li>
           </ul>
         </article>
 
         <article class="tile tile-who">
-          <h3>会后审定台拍板，单条结论一键发群</h3>
-          <p>停录即审：卡片内直接改归属人、追问转需求/转否决、行内编辑不丢失，右上角一键复制飞书/钉钉群清爽格式。</p>
+          <h3>跨会议历史记忆，推翻往期拍板秒预警</h3>
+          <p>零向量库自动提炼历史决策账本，重提已否决方案或推翻旧结论即时标红溯源；原话附带 <code>#编号 · mm:ss</code> 连续时间戳证据链。</p>
           <div class="who-demo" aria-hidden="true">
-            <span class="b b-other">退款单也要一起导出。</span>
-            <span class="b b-me">已标红 schema.sql:12 冲突，确认后我出异步导出接口。</span>
+            <span class="b b-other">退款单这次改成同步阻塞扣款吧。</span>
+            <span class="b b-me">⚠️ 推翻往期拍板（12-10 支付定版会）· 原话 #18 · 03:42</span>
           </div>
         </article>
 
@@ -241,8 +241,8 @@
 
         <article class="tile tile-offline">
           <div class="tile-copy">
-            <h3>亚秒级增量索引，<br />越用越懂你的仓库。</h3>
-            <p>内置 SenseVoice-Small 与 Silero VAD 断网即用；持久化增量索引支持 5 大主流研发栈符号与表结构提取，自动生成项目深度热词并支持单条屏蔽，仅存本机配置。</p>
+            <h3>多仓库联合只读索引，<br />越用越懂你的系统。</h3>
+            <p>支持主工作区挂载多个关联只读仓（关联仓零写入），增量索引跨仓提取符号、路由与表结构并融合深度热词；所有路径均受沙箱白名单保护，绝不越权。</p>
           </div>
           <img src="assets/shots/app-settings.webp" width="640" height="686" loading="lazy"
                alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线。" />
@@ -250,7 +250,7 @@
 
         <article class="tile tile-fact">
           <p class="fact-big">免费</p>
-          <p>核心代码基于 AGPL-3.0 开源（含 61 项自动化单测），个人与团队免费下载，无需注册、无时长限制。</p>
+          <p>核心代码基于 AGPL-3.0 开源（含 81 项自动化单测与四重 CI 门禁），个人与团队免费下载，无需注册、无时长限制。</p>
         </article>
       </div>
     </section>
@@ -260,7 +260,7 @@
       <div class="wrap">
         <h2 id="dlTitle" class="sec-title">下载听析</h2>
         <p class="dl-sub">
-          <span data-rel="version-full">v1.2.0</span> · <span data-rel="date">2026-12-12</span> 发布
+          <span data-rel="version-full">v1.3.0</span> · <span data-rel="date">2026-12-17</span> 发布
           <a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明 ›</a>
         </p>
         <p class="os-hint" id="osHint" hidden></p>
@@ -277,23 +277,23 @@
           <p class="dl-req" data-dl-req>Windows 10 1809+ / Windows 11 · x64</p>
 
           <div class="dl-actions">
-            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.2.0-win-x64-Setup.exe" download="HearParse-1.2.0-win-x64-Setup.exe">
-              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 215 MB</span>
+            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.3.0-win-x64-Setup.exe" download="HearParse-1.3.0-win-x64-Setup.exe">
+              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 217 MB</span>
             </a>
-            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.2.0-win-x64-portable.zip" download="HearParse-1.2.0-win-x64-portable.zip">
-              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 238 MB</span>
+            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.3.0-win-x64-portable.zip" download="HearParse-1.3.0-win-x64-portable.zip">
+              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 240 MB</span>
             </a>
           </div>
 
           <div class="hash-list" aria-label="SHA-256 校验值">
             <div class="hash" data-hash="setup">
               <span class="hash-name">安装版 SHA-256</span>
-              <code class="hash-val" data-hash-val>f6d7e110be07e24ed8245e093cb80489d53558c3b482d3d2254927f94649c9b4</code>
+              <code class="hash-val" data-hash-val>506be44107afa996bdb8921524f6c35aece98241dd6ae43b743b4fb0d08f978d</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
             <div class="hash" data-hash="portable">
               <span class="hash-name">便携版 SHA-256</span>
-              <code class="hash-val" data-hash-val>d1c491be1bd8d7d3d62e919209ee740c8519e7caa17575b00b36384ae555d5cc</code>
+              <code class="hash-val" data-hash-val>47d545e89f1ed54b5ab2dfc7d29fba2ac1f7c706c8f3d41b5122d426ac74884c</code>
               <button class="copy" type="button" data-copy>复制</button>
             </div>
           </div>
@@ -306,8 +306,8 @@
             <h3>macOS</h3>
             <span class="dl-badge" data-dl-status>即将推出</span>
           </header>
-          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · v1.3 规划中</p>
-          <p class="dl-soon">macOS 原生内录（ScreenCaptureKit）正在 v1.3 路线图中推进，欢迎在 GitHub 仓库点击 Watch 订阅新版本发布通知。</p>
+          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · 后续规划中</p>
+          <p class="dl-soon">macOS 原生内录（ScreenCaptureKit）正在后续路线图中推进，欢迎在 GitHub 仓库点击 Watch 订阅新版本发布通知。</p>
         </article>
 
         <!-- Linux -->
@@ -333,7 +333,7 @@
             </ol>
             <p>想确认文件没有被改动过，可以在下载目录打开 PowerShell，运行下面这行命令，把结果和上面的 SHA-256 对比：</p>
             <div class="cmd">
-              <code id="hashCmd">Get-FileHash .\HearParse-1.2.0-win-x64-Setup.exe -Algorithm SHA256</code>
+              <code id="hashCmd">Get-FileHash .\HearParse-1.3.0-win-x64-Setup.exe -Algorithm SHA256</code>
               <button class="copy" type="button" data-copy-target="hashCmd">复制</button>
             </div>
           </div>
@@ -366,8 +366,12 @@
             <p>默认不会。语音识别在本地离线完成，原始录音不落盘；增量索引、热词与审定结果均保存在本机。代码检索与一键跳 IDE 均受限于只读路径沙箱，绝不修改业务源码。分析请求仅发送至你自己配置的本机 CLI、自填 API 或本地模型。</p>
           </details>
           <details>
-            <summary>为什么 v1.2 分析出卡片更快了？</summary>
-            <p>v1.2 引入了持久化增量代码索引与「快慢双通道」机制：API 模式下先在 2–4 秒内凭增量索引给出初步预警卡片，后台再异步深查源码补齐精确行号并无感刷新原卡片（支持在 AI 高级设置中指定轻量快模型）；本机 CLI 模式则直走单段深度核查。</p>
+            <summary>散会后怎么把会议 PRD 直接连进 Cursor / Antigravity / DeepSeek Harness 写代码？</summary>
+            <p>v1.3 内置本地只读 MCP Server 与 <code>hearparse-mcp.exe</code>。打开「设置 → AI 与偏好」，听析会自动扫描本机已安装的 Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude Desktop 和 Claude Code，点「一键接入」自动备份并写好配置，重启客户端后复制下方快捷提示词发送即可直接拉取 PRD、代码/历史冲突与原话时间戳；非 MCP 客户端也可在审定台点「复制为 AI 研发上下文」。</p>
+          </details>
+          <details>
+            <summary>多仓库联查和跨会议历史记忆会不会改代码或拖慢速度？</summary>
+            <p>不会。挂载的关联只读仓保持绝对零文件写入（索引统一存入主仓 <code>.meeting-copilot/linked_indexes/</code>），且严格受白名单沙箱约束；历史记忆账本采用纯 JSON 规则增量提炼，零向量库、零额外模型调用，并强制白名单校验历史归档 ID 防止模型幻觉。</p>
           </details>
           <details>
             <summary>散会后能修改 AI 整理错的需求或归属人吗？</summary>

@@ -1,6 +1,7 @@
 /* HearParse · Post-Meeting Interactive PRD Review Workbench (v1.2) */
 import {
-  $, escapeHtml, hooks, icon, pad2, positionSegThumb, showToast, state, ui, winFlags,
+  $, escapeHtml, formatEntryAnchorLabel, formatHistoryShortDate, hooks, icon, pad2,
+  positionSegThumb, showToast, state, ui, winFlags, writeClipboard,
 } from "./store.js";
 import { api } from "./api.js";
 
@@ -85,6 +86,98 @@ export function exitReviewMode() {
 export function toggleReviewMode() {
   if (isReviewMode()) exitReviewMode();
   else enterReviewMode();
+}
+
+export function buildAiDevContextPrompt() {
+  const a = state.analysis || {};
+  const ws = state.current_workspace || "";
+  const wsName = state.workspace_name || ws || "当前项目";
+  const linked = (Array.isArray(state.linked_repos) ? state.linked_repos : []).filter((r) => r && r.enabled);
+  const reqs = Array.isArray(a.confirmed_requirements) ? a.confirmed_requirements : [];
+  const qs = (Array.isArray(a.open_questions) ? a.open_questions : []).filter((q) => q && !q.converted_to && !q.resolved);
+  const cs = Array.isArray(a.code_conflicts) ? a.code_conflicts : [];
+  const rej = Array.isArray(a.rejected_decisions) ? a.rejected_decisions : [];
+
+  const formatSrcIds = (ids) => {
+    const arr = (Array.isArray(ids) ? ids : [])
+      .map((id) => formatEntryAnchorLabel(id))
+      .filter(Boolean);
+    return arr.length ? `（原话 ${arr.join("、")}）` : "";
+  };
+
+  const lines = [
+    `# 研发需求上下文（来自听析 HearParse · ${wsName}）`,
+    "",
+    `- **主工作区**：\`${ws || "未指定"}\``,
+  ];
+  if (linked.length) {
+    lines.push("- **关联只读仓库**（引用路径带 `[alias]/` 前缀）：");
+    linked.forEach((r) => lines.push(`  - \`[${r.alias}]\` -> \`${r.path}\``));
+  }
+  lines.push("", "## 1. 会议背景与当前摘要", "", (a.summary || "暂无摘要。").trim());
+
+  lines.push("", "## 2. 已拍板需求（请优先据此设计并实现）", "");
+  if (reqs.length) {
+    const myLbl = (state.my_profile && state.my_profile.display_label) || "我";
+    reqs.forEach((r, idx) => {
+      const ot = r.owner_type || "unassigned";
+      const owner = ot === "me" ? `归我(${r.owner || myLbl})` : (ot === "other" ? (r.owner || "其他同事") : "待认领");
+      const files = (r.related_files || []).filter(Boolean);
+      const fPart = files.length ? ` | 代码：${files.map((f) => `\`${f}\``).join(" ")}` : "";
+      const refPart = formatSrcIds(r.source_entry_ids);
+      lines.push(`${idx + 1}. **[${owner} · ${r.module || "通用"}]** ${r.content || ""}${refPart}${fPart}`);
+    });
+  } else {
+    lines.push("- 暂未记录已拍板需求。");
+  }
+
+  lines.push("", "## 3. 已知代码冲突与历史决策风险（实现前务必规避）", "");
+  if (cs.length) {
+    cs.forEach((c, idx) => {
+      const ctype = String(c.conflict_type || "code").toLowerCase();
+      const href = c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
+      const hTag = (ctype === "history_rejected" || ctype === "history_decision") && href
+        ? ` [${ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板"} · ${href.meeting_date || ""} ${href.meeting_title || href.archive_id}]`
+        : "";
+      const fPart = c.file ? ` (\`${c.file}\`)` : "";
+      lines.push(`${idx + 1}. **${c.title || ""}**${hTag}${fPart}：${c.detail || ""}`);
+    });
+  } else {
+    lines.push("- 暂未发现明显代码或历史冲突。");
+  }
+
+  lines.push("", "## 4. 已否决方案（请勿采用或重新引入）", "");
+  if (rej.length) {
+    rej.forEach((d, idx) => {
+      const reason = d.reason ? ` — 否决原因：${d.reason}` : "";
+      lines.push(`${idx + 1}. **${d.proposal || ""}**${reason}${formatSrcIds(d.source_entry_ids)}`);
+    });
+  } else {
+    lines.push("- 暂无已否决方案。");
+  }
+
+  if (qs.length) {
+    lines.push("", "## 5. 尚未问清的待确认点（编码前需留意或先确认）", "");
+    qs.forEach((q, idx) => {
+      const files = (q.related_files || []).filter(Boolean);
+      const fPart = files.length ? ` ${files.map((f) => `\`${f}\``).join(" ")}` : "";
+      const rPart = q.reason ? ` — ${q.reason}` : "";
+      lines.push(`${idx + 1}. ${q.question || ""}${rPart}${fPart}`);
+    });
+  }
+
+  lines.push(
+    "",
+    "---",
+    "请严格依据以上已拍板需求、源码路径/行号与已否决约束，先给出改动清单与边界检查，再开始编写代码。"
+  );
+  return lines.join("\n");
+}
+
+export async function copyAiDevContext() {
+  const txt = buildAiDevContextPrompt();
+  await writeClipboard(txt);
+  showToast("已复制完整 AI 研发上下文，可直接粘贴到任意 AI 聊天窗口或编辑器");
 }
 
 export function renderReviewPrd() {
@@ -327,7 +420,9 @@ function renderRequirementCardHtml(r) {
     </div>
     <p class="rw-card-title" style="font-weight:500">${escapeHtml(r.content || "")}</p>
     ${r.owner_reason ? `<p class="rw-card-desc">依据：${escapeHtml(r.owner_reason)}</p>` : ""}
-    ${hooks.chipsHtml(r.related_files)}
+    ${((r.related_files && r.related_files.length) || (r.source_entry_ids && r.source_entry_ids.length))
+      ? `<div class="r-refs">${hooks.chipsHtml(r.related_files)}${hooks.entryRefChipsHtml(r.source_entry_ids)}</div>`
+      : ""}
     ${ownerPopHtml}
   </article>`;
 }
@@ -361,10 +456,27 @@ function renderConflictCardHtml(c) {
     </article>`;
   }
 
+  const ctype = String(c.conflict_type || "code").toLowerCase();
+  const href = c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
+  let histBadge = "";
+  let histFoot = "";
+  if (href && (ctype === "history_decision" || ctype === "history_rejected")) {
+    const sd = formatHistoryShortDate(href.meeting_date);
+    const lbl = ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板";
+    const cls = ctype === "history_rejected" ? "is-rejected" : "is-decision";
+    histBadge = `<span class="hist-badge ${cls}">${escapeHtml(sd ? `${lbl} · ${sd}` : lbl)}</span>`;
+    if (href.archive_id) {
+      const mtitle = href.meeting_title || href.archive_id;
+      const mdate = href.meeting_date ? `（${href.meeting_date}）` : "";
+      histFoot = `<div class="hist-ref-row"><button class="hist-ref-btn" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}"><span>来源会议：${escapeHtml(mtitle)}${escapeHtml(mdate)}</span><span class="hist-ref-act">查看原结论 →</span></button></div>`;
+    }
+  }
+
   return `<article class="rw-card" data-rw-card="${escapeHtml(cardKey)}">
     <div class="rw-card-top">
       <span class="rw-card-meta">
         <span class="pill ${isHigh ? "crimson" : "amber"}">${escapeHtml(sevLabel)}</span>
+        ${histBadge}
         <span class="q-id">${escapeHtml(id.toUpperCase())}</span>
         ${c.edited_by_user ? `<span class="pill neutral" style="font-size:10px">已审定</span>` : ""}
       </span>
@@ -373,6 +485,7 @@ function renderConflictCardHtml(c) {
     <h4 class="rw-card-title">${escapeHtml(c.title || "")}</h4>
     ${c.detail ? `<p class="rw-card-desc">${escapeHtml(c.detail)}</p>` : ""}
     ${hooks.chipsHtml(c.file ? [c.file] : [])}
+    ${histFoot}
   </article>`;
 }
 
@@ -405,6 +518,7 @@ function renderRejectedCardHtml(d) {
     </div>
     <h4 class="rw-card-title">${escapeHtml(d.proposal || "")}</h4>
     ${d.reason ? `<p class="rw-card-desc">原因：${escapeHtml(d.reason)}</p>` : ""}
+    ${(d.source_entry_ids && d.source_entry_ids.length) ? `<div class="r-refs">${hooks.entryRefChipsHtml(d.source_entry_ids)}</div>` : ""}
   </article>`;
 }
 

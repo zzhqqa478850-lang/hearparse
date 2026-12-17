@@ -21,7 +21,7 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 IGNORE_DIRS = {
     ".git",
@@ -79,6 +79,109 @@ _FILE_REF_RE = re.compile(
     r"^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?(?::\d+)?)$",
     re.IGNORECASE,
 )
+MAX_REPO_ALIAS_LEN = 40
+_REPO_ALIAS_FORBIDDEN_CHARS = ("/", "\\", "[", "]", ":", "*", "?", '"', "<", ">", "|")
+_REPO_ALIAS_RESERVED = {".", "..", "*", "main"}
+_REPO_ALIAS_VALID_RE = re.compile(r"^[A-Za-z0-9._\u4e00-\u9fff-]+$")
+_REPO_PREFIX_RE = re.compile(r"^\[([^\[\]]+)\](?:[/\\](.*))?$")
+
+
+def validate_repo_alias(raw: str) -> str:
+    """Validates a linked-repository alias for safe `[alias]/path:line` syntax and sandbox lookup."""
+    alias = str(raw or "").strip()
+    if not alias:
+        raise ValueError("仓库别名不能为空")
+    if len(alias) > MAX_REPO_ALIAS_LEN:
+        raise ValueError(f"仓库别名不能超过 {MAX_REPO_ALIAS_LEN} 个字符")
+    if any(ch.isspace() or ord(ch) < 32 for ch in alias):
+        raise ValueError("仓库别名不能包含空格或控制字符")
+    if ".." in alias or any(ch in alias for ch in _REPO_ALIAS_FORBIDDEN_CHARS):
+        raise ValueError("仓库别名不能包含 /、\\、..、[、] 等非法字符")
+    if alias.lower() in _REPO_ALIAS_RESERVED:
+        raise ValueError(f"仓库别名 `{alias}` 为保留名称，请更换其他别名")
+    if alias.startswith(".") or alias.endswith("."):
+        raise ValueError("仓库别名不能以 `.` 开头或结尾")
+    if not _REPO_ALIAS_VALID_RE.fullmatch(alias):
+        raise ValueError("仓库别名仅支持字母、数字、中文、点、下划线与连字符")
+    return alias
+
+
+def sanitize_repo_alias(raw: str, fallback: str = "repo") -> str:
+    """Derives a safe default alias from a folder name by stripping illegal characters."""
+    text = str(raw or "").strip()
+    text = text.replace("..", "-")
+    text = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "-", text)
+    text = re.sub(r"-{2,}", "-", text).strip(".-")
+    if len(text) > MAX_REPO_ALIAS_LEN:
+        text = text[:MAX_REPO_ALIAS_LEN].rstrip(".-")
+    if not text or text.lower() in _REPO_ALIAS_RESERVED or ".." in text:
+        return fallback
+    try:
+        return validate_repo_alias(text)
+    except ValueError:
+        return fallback
+
+
+def split_repo_prefix(raw_path: str) -> Tuple[Optional[str], str]:
+    """Splits optional `[alias]/rel/path` prefix from a normalized path without stripping line hints."""
+    cleaned = (raw_path or "").strip().strip("`\"'")
+    if not cleaned:
+        return None, ""
+    m = _REPO_PREFIX_RE.match(cleaned)
+    if not m:
+        return None, cleaned
+    alias = m.group(1).strip()
+    rest = (m.group(2) if m.group(2) is not None else ".").strip()
+    return alias, (rest or ".")
+
+
+def parse_repo_file_reference(raw_path: str) -> Tuple[Optional[str], str, Optional[int], Optional[int]]:
+    """Parses `[alias]/path/to/file.ts:42-60` or `path/to/file.py#L42` into `(repo_alias, rel_path, line_start, line_end)`."""
+    base_path, s_line, e_line = parse_file_reference(raw_path)
+    if not base_path:
+        return None, "", None, None
+    alias, rel_path = split_repo_prefix(base_path)
+    return alias, rel_path, s_line, e_line
+
+
+def format_repo_file_ref(repo_alias: Optional[str], rel_posix: str) -> str:
+    """Formats a repo-relative POSIX path with `[alias]/` prefix when referring to a linked repo."""
+    rel = str(rel_posix or "").replace("\\", "/").lstrip("./")
+    if repo_alias:
+        return f"[{repo_alias}]/{rel}" if rel else f"[{repo_alias}]"
+    return rel
+
+
+def _build_enabled_repo_map(linked_repos: Any) -> Dict[str, Path]:
+    """Normalizes enabled linked-repo configurations into an `{alias: resolved_path}` allowlist."""
+    out: Dict[str, Path] = {}
+    if not linked_repos:
+        return out
+    if isinstance(linked_repos, dict):
+        for raw_alias, raw_path in linked_repos.items():
+            try:
+                alias = validate_repo_alias(str(raw_alias))
+                resolved = Path(raw_path).expanduser().resolve()
+            except (ValueError, OSError, TypeError):
+                continue
+            out[alias] = resolved
+        return out
+    if isinstance(linked_repos, (list, tuple)):
+        for entry in linked_repos:
+            if not isinstance(entry, dict):
+                continue
+            if not entry.get("enabled", True):
+                continue
+            raw_path = str(entry.get("path") or "").strip()
+            if not raw_path:
+                continue
+            try:
+                alias = validate_repo_alias(str(entry.get("alias") or ""))
+                resolved = Path(raw_path).expanduser().resolve()
+            except (ValueError, OSError):
+                continue
+            out[alias] = resolved
+    return out
 
 
 def _is_sensitive_file(path: Path) -> bool:
@@ -90,6 +193,144 @@ def _is_sensitive_file(path: Path) -> bool:
     if path.suffix.lower() in _SENSITIVE_EXTENSIONS:
         return True
     return False
+
+
+def format_offset_mmss(offset_sec: Any) -> str:
+    """Formats a non-negative recording offset in seconds as `mm:ss` (or `h:mm:ss` when >= 1h)."""
+    if offset_sec is None or isinstance(offset_sec, bool):
+        return ""
+    try:
+        sec = int(offset_sec)
+    except (TypeError, ValueError):
+        return ""
+    if sec < 0:
+        return ""
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def _build_ledger_whitelist(memory_ledger: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Builds an authoritative `{archive_id: {meeting_date, meeting_title, decisions}}` map."""
+    wl: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(memory_ledger, dict):
+        return wl
+    for am in memory_ledger.get("archives") or []:
+        if not isinstance(am, dict):
+            continue
+        aid = str(am.get("archive_id") or "").strip()
+        if not aid:
+            continue
+        wl[aid] = {
+            "archive_id": aid,
+            "meeting_date": str(am.get("meeting_date") or "").strip(),
+            "meeting_title": str(am.get("meeting_title") or "").strip() or aid,
+            "decisions": [],
+        }
+    for dec in memory_ledger.get("decisions") or []:
+        if not isinstance(dec, dict):
+            continue
+        aid = str(dec.get("archive_id") or "").strip()
+        if not aid:
+            continue
+        entry = wl.get(aid)
+        if entry is None:
+            entry = {
+                "archive_id": aid,
+                "meeting_date": str(dec.get("meeting_date") or "").strip(),
+                "meeting_title": str(dec.get("meeting_title") or "").strip() or aid,
+                "decisions": [],
+            }
+            wl[aid] = entry
+        else:
+            if not entry["meeting_date"] and dec.get("meeting_date"):
+                entry["meeting_date"] = str(dec.get("meeting_date") or "").strip()
+            if (not entry["meeting_title"] or entry["meeting_title"] == aid) and dec.get("meeting_title"):
+                entry["meeting_title"] = str(dec.get("meeting_title") or "").strip()
+        entry["decisions"].append(dec)
+    return wl
+
+
+def _verify_history_ref(
+    raw_conflict_type: Any,
+    raw_history_ref: Any,
+    title: str,
+    detail: str,
+    ledger_whitelist: Dict[str, Dict[str, Any]],
+) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Validates `conflict_type` and `history_ref` against `memory_ledger.json` whitelist.
+
+    Returns `(resolved_conflict_type, verified_history_ref)`.
+    If a history conflict cites an `archive_id` absent from `ledger_whitelist` (hallucination),
+    returns `(None, None)` so the caller drops the fabricated conflict entirely.
+    """
+    ctype = str(raw_conflict_type or "code").strip().lower()
+    if ctype not in ("code", "history_decision", "history_rejected"):
+        ctype = "code"
+
+    href = raw_history_ref if isinstance(raw_history_ref, dict) else None
+    aid = str((href or {}).get("archive_id") or "").strip()
+
+    if aid:
+        wl_entry = ledger_whitelist.get(aid)
+        if wl_entry is None:
+            # Hallucinated archive_id not present in current memory_ledger.json
+            if ctype in ("history_decision", "history_rejected"):
+                return None, None
+            # Keep genuine code conflict, strip fabricated history_ref
+            return "code", None
+
+        # Whitelisted archive: backfill authoritative meeting_date & meeting_title from ledger
+        raw_kind = str((href or {}).get("kind") or "").strip().lower()
+        raw_sum = str((href or {}).get("summary") or "").strip()
+        matched_dec: Optional[Dict[str, Any]] = None
+        best_sim = -1.0
+        probe = raw_sum or f"{title} {detail}"
+        for dec in wl_entry.get("decisions") or []:
+            dkind = str(dec.get("kind") or "requirement").strip().lower()
+            dsum = str(dec.get("summary") or "").strip()
+            sim = _text_similarity(probe, dsum)
+            if raw_kind and dkind == raw_kind:
+                sim += 0.15
+            if sim > best_sim:
+                best_sim = sim
+                matched_dec = dec
+
+        if matched_dec is not None:
+            kind = "rejected" if str(matched_dec.get("kind") or "").lower() == "rejected" else "requirement"
+            summary = raw_sum or str(matched_dec.get("summary") or "").strip()
+            reason = str(matched_dec.get("reason") or "").strip()
+        else:
+            if raw_kind in ("requirement", "rejected"):
+                kind = raw_kind
+            elif ctype == "history_rejected":
+                kind = "rejected"
+            else:
+                kind = "requirement"
+            summary = raw_sum or title[:140]
+            reason = ""
+
+        resolved_ctype = ctype
+        if resolved_ctype == "code":
+            resolved_ctype = "history_rejected" if kind == "rejected" else "history_decision"
+
+        verified_ref: Dict[str, Any] = {
+            "archive_id": aid,
+            "meeting_date": wl_entry.get("meeting_date") or str((href or {}).get("meeting_date") or "").strip(),
+            "meeting_title": wl_entry.get("meeting_title") or str((href or {}).get("meeting_title") or "").strip() or aid,
+            "kind": kind,
+            "summary": summary[:280],
+        }
+        if reason:
+            verified_ref["reason"] = reason[:280]
+        return resolved_ctype, verified_ref
+
+    # Missing archive_id on a claimed history conflict -> reject hallucination
+    if ctype in ("history_decision", "history_rejected"):
+        return None, None
+    return "code", None
 
 
 def parse_file_reference(raw_path: str) -> Tuple[str, Optional[int], Optional[int]]:
@@ -160,6 +401,19 @@ ANALYSIS_JSON_SCHEMA: Dict[str, Any] = {
                     "title": {"type": "string"},
                     "detail": {"type": "string"},
                     "file": {"type": "string"},
+                    "conflict_type": {"type": "string", "enum": ["code", "history_decision", "history_rejected"]},
+                    "history_ref": {
+                        "type": ["object", "null"],
+                        "additionalProperties": False,
+                        "required": ["archive_id", "meeting_date", "meeting_title", "kind", "summary"],
+                        "properties": {
+                            "archive_id": {"type": "string"},
+                            "meeting_date": {"type": "string"},
+                            "meeting_title": {"type": "string"},
+                            "kind": {"type": "string", "enum": ["requirement", "rejected"]},
+                            "summary": {"type": "string"},
+                        },
+                    },
                     "confidence_stage": {"type": "string", "enum": ["fast", "verified"]},
                     "line_start": {"type": ["integer", "null"]},
                     "line_end": {"type": ["integer", "null"]},
@@ -222,13 +476,17 @@ OPENAI_READONLY_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_dir",
-            "description": "列出工作区指定子目录的文件和文件夹（只读，自动跳过构建产物与依赖目录）。",
+            "description": "列出主工作区或指定关联只读仓库的子目录与文件（只读，自动跳过构建产物与依赖目录）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "相对于工作区根目录的路径，默认 '.'",
+                        "description": "相对路径（默认 '.'，也支持 '[alias]/src' 跨仓前缀）",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "可选仓库别名（省略为主工作区；'*' 列出全部已启用仓库顶层目录）",
                     },
                     "depth": {
                         "type": "integer",
@@ -246,7 +504,7 @@ OPENAI_READONLY_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_code",
-            "description": "在工作区文本源码中按关键词或正则表达式搜索匹配行（只读，大小写不敏感）。",
+            "description": "在主工作区或关联只读仓库的文本源码中按关键词或正则表达式搜索匹配行（只读，大小写不敏感）。",
             "parameters": {
                 "type": "object",
                 "required": ["query"],
@@ -254,6 +512,10 @@ OPENAI_READONLY_TOOLS: List[Dict[str, Any]] = [
                     "query": {
                         "type": "string",
                         "description": "搜索关键词或正则表达式（如接口名、字段名、表名、组件名）",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "可选仓库别名（省略为主工作区；传 '*' 可跨主仓与全部已启用关联仓联合搜索）",
                     },
                     "glob": {
                         "type": "string",
@@ -271,14 +533,18 @@ OPENAI_READONLY_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "读取工作区内指定文本文件的行范围（只读，单次最多 250 行）。",
+            "description": "读取主工作区或关联只读仓库内指定文本文件的行范围（只读，单次最多 250 行）。",
             "parameters": {
                 "type": "object",
                 "required": ["path"],
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "相对于工作区根目录的文件路径",
+                        "description": "相对文件路径（主仓如 'backend/order.py'，关联仓如 '[web-admin]/src/api/order.ts'）",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "可选关联仓库别名（当 path 未带 '[alias]/' 前缀时使用）",
                     },
                     "start_line": {
                         "type": "integer",
@@ -300,6 +566,8 @@ def _safe_resolve(workspace: Path, rel_path: str) -> Path:
     cleaned = (rel_path or ".").strip().replace("\\", "/")
     if not cleaned or cleaned in (".", "./"):
         return root
+    if cleaned.startswith("//"):
+        raise ValueError(f"路径越界，禁止访问网络共享路径: {rel_path}")
     # Reject absolute escapes outside root
     candidate = Path(cleaned)
     if candidate.is_absolute():
@@ -311,6 +579,65 @@ def _safe_resolve(workspace: Path, rel_path: str) -> Path:
     except ValueError as exc:
         raise ValueError(f"路径越界，禁止访问工作区外目录: {rel_path}") from exc
     return resolved
+
+
+def _safe_resolve_repo(
+    workspace_root: Path,
+    linked_repos: Any,
+    raw_ref: str,
+    *,
+    repo: Optional[str] = None,
+) -> Tuple[Optional[str], Path, Path]:
+    """Resolves `raw_ref` (and optional `repo` alias) inside main workspace or an enabled linked repo.
+
+    Security invariant:
+    - Any leading `[alias]` prefix or explicit `repo` MUST validate via `validate_repo_alias`
+      and exist in the enabled `linked_repos` allowlist; otherwise raises `PermissionError` (HTTP 403).
+    - Relative path resolution is strictly confined to the resolved repository root via
+      `_safe_resolve`, blocking `../`, outside absolute paths, and symlink/junction escapes.
+    """
+    cleaned = (raw_ref or ".").strip().strip("`\"'")
+    prefix_alias, rel_path = split_repo_prefix(cleaned)
+    if cleaned.startswith("[") and prefix_alias is None:
+        raise PermissionError(f"非法的跨仓路径前缀: {raw_ref}")
+
+    explicit_repo = str(repo or "").strip()
+    if explicit_repo in ("", ".", "main"):
+        explicit_repo = ""
+
+    if prefix_alias is not None and explicit_repo and prefix_alias != explicit_repo:
+        raise PermissionError(f"跨仓路径别名冲突: [{prefix_alias}] 与 repo={explicit_repo}")
+
+    target_alias = prefix_alias if prefix_alias is not None else (explicit_repo or None)
+    if target_alias is None:
+        root = Path(workspace_root).expanduser().resolve()
+        try:
+            target = _safe_resolve(root, rel_path)
+        except ValueError as exc:
+            raise PermissionError(str(exc)) from exc
+        return None, root, target
+
+    try:
+        valid_alias = validate_repo_alias(target_alias)
+    except ValueError as exc:
+        raise PermissionError(f"非法的关联仓库别名: {target_alias}（{exc}）") from exc
+
+    enabled_map = _build_enabled_repo_map(linked_repos)
+    repo_root = enabled_map.get(valid_alias)
+    if repo_root is None:
+        raise PermissionError(f"未授权或未启用的关联仓库别名: [{valid_alias}]")
+    if not repo_root.is_dir():
+        raise FileNotFoundError(f"关联仓库目录不存在: [{valid_alias}] ({repo_root})")
+
+    rel_norm = (rel_path or ".").strip().replace("\\", "/")
+    if rel_norm != "." and (rel_norm.startswith("/") or Path(rel_norm).is_absolute()):
+        raise PermissionError(f"关联仓库路径必须为相对路径，禁止越界访问: {raw_ref}")
+
+    try:
+        target = _safe_resolve(repo_root, rel_norm)
+    except ValueError as exc:
+        raise PermissionError(str(exc)) from exc
+    return valid_alias, repo_root, target
 
 
 def _is_ignored_name(name: str) -> bool:
@@ -330,12 +657,36 @@ def list_dir(
     path: str = ".",
     depth: int = 2,
     limit: int = 100,
+    *,
+    linked_repos: Any = None,
+    repo: Optional[str] = None,
 ) -> str:
-    """Returns a compact tree/listing of relative paths inside `workspace`."""
+    """Returns a compact tree/listing of relative paths inside `workspace` or an enabled linked repo."""
+    max_depth = max(1, min(4, int(depth or 2)))
+    max_items = max(10, min(200, int(limit or 100)))
+
+    if str(repo or "").strip() == "*":
+        enabled_map = _build_enabled_repo_map(linked_repos)
+        targets: List[Tuple[Optional[str], Path]] = [(None, Path(workspace).expanduser().resolve())]
+        for alias, rroot in enabled_map.items():
+            if rroot.is_dir():
+                targets.append((alias, rroot))
+        per_cap = max(10, max_items // max(1, len(targets)))
+        blocks: List[str] = []
+        for alias, rroot in targets:
+            header = f"### Repo: [{alias}]" if alias else "### Repo: [main]"
+            listing = list_dir(rroot, path=".", depth=max_depth, limit=per_cap)
+            if alias and not listing.startswith(("ERROR:", "(")):
+                listing = "\n".join(
+                    (f"[{alias}]/{ln}" if not ln.startswith("...") else ln)
+                    for ln in listing.splitlines()
+                )
+            blocks.append(f"{header}\n{listing}")
+        return "\n\n".join(blocks)
+
     try:
-        root = workspace.resolve()
-        target = _safe_resolve(root, path)
-    except ValueError as exc:
+        resolved_alias, root, target = _safe_resolve_repo(workspace, linked_repos, path, repo=repo)
+    except (PermissionError, ValueError, FileNotFoundError) as exc:
         return f"ERROR: {exc}"
 
     if not target.exists():
@@ -343,8 +694,6 @@ def list_dir(
     if not target.is_dir():
         return f"ERROR: 目标不是目录: {path}"
 
-    max_depth = max(1, min(4, int(depth or 2)))
-    max_items = max(10, min(200, int(limit or 100)))
     lines: List[str] = []
     truncated = False
 
@@ -366,14 +715,14 @@ def list_dir(
                 if _is_ignored_name(name):
                     continue
                 rel = entry.relative_to(root).as_posix() + "/"
-                lines.append(rel)
+                lines.append(format_repo_file_ref(resolved_alias, rel))
                 if cur_depth < max_depth and not entry.is_symlink():
                     _walk(entry, cur_depth + 1)
             else:
                 if name in (".DS_Store", "Thumbs.db"):
                     continue
                 rel = entry.relative_to(root).as_posix()
-                lines.append(rel)
+                lines.append(format_repo_file_ref(resolved_alias, rel))
 
     _walk(target, 1)
     if not lines:
@@ -388,17 +737,35 @@ def search_code(
     query: str,
     glob: str = "",
     max_results: int = 25,
+    *,
+    linked_repos: Any = None,
+    repo: Optional[str] = None,
 ) -> str:
-    """Case-insensitive regex/literal grep confined to `workspace`."""
+    """Case-insensitive regex/literal grep confined to `workspace` and/or enabled linked repos."""
     q = (query or "").strip()
     if not q:
         return "ERROR: query 不能为空"
     if len(q) > 200:
         return "ERROR: query 过长"
 
-    root = workspace.resolve()
     cap = max(5, min(60, int(max_results or 25)))
     glob_pat = (glob or "").strip()
+
+    repo_spec = str(repo or "").strip()
+    targets: List[Tuple[Optional[str], Path]] = []
+    if repo_spec == "*":
+        targets.append((None, Path(workspace).expanduser().resolve()))
+        for alias, rroot in _build_enabled_repo_map(linked_repos).items():
+            if rroot.is_dir():
+                targets.append((alias, rroot))
+    elif repo_spec and repo_spec not in (".", "main"):
+        try:
+            resolved_alias, rroot, _ = _safe_resolve_repo(workspace, linked_repos, ".", repo=repo_spec)
+        except (PermissionError, ValueError, FileNotFoundError) as exc:
+            return f"ERROR: {exc}"
+        targets.append((resolved_alias, rroot))
+    else:
+        targets.append((None, Path(workspace).expanduser().resolve()))
 
     try:
         pattern = re.compile(q, re.IGNORECASE)
@@ -407,43 +774,46 @@ def search_code(
 
     hits: List[str] = []
     scanned_files = 0
-    max_scan_files = 1500
+    max_scan_files = 1500 * max(1, min(4, len(targets)))
 
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not _is_ignored_name(d))
-        for fname in sorted(filenames):
-            if glob_pat and not fnmatch.fnmatch(fname.lower(), glob_pat.lower()):
-                continue
-            fpath = Path(dirpath) / fname
-            if _is_likely_binary(fpath) or fpath.is_symlink():
-                continue
-            try:
-                st = fpath.stat()
-            except OSError:
-                continue
-            if st.st_size <= 0 or st.st_size > MAX_SEARCH_FILE_BYTES:
-                continue
-            scanned_files += 1
-            if scanned_files > max_scan_files:
-                hits.append(f"... (已扫描上限 {max_scan_files} 个文件)")
-                return "\n".join(hits)
-            try:
-                raw = fpath.read_bytes()
-                if b"\x00" in raw[:2048]:
+    for alias, root in targets:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if not _is_ignored_name(d))
+            for fname in sorted(filenames):
+                if glob_pat and not fnmatch.fnmatch(fname.lower(), glob_pat.lower()):
                     continue
-                text = raw.decode("utf-8", errors="ignore")
-            except OSError:
-                continue
-            rel = fpath.relative_to(root).as_posix()
-            for lineno, line in enumerate(text.splitlines(), 1):
-                if pattern.search(line):
-                    snippet = line.strip()
-                    if len(snippet) > 180:
-                        snippet = snippet[:180] + "…"
-                    hits.append(f"{rel}:{lineno}: {snippet}")
-                    if len(hits) >= cap:
-                        hits.append(f"... (已达命中上限 {cap} 条)")
-                        return "\n".join(hits)
+                fpath = Path(dirpath) / fname
+                if _is_likely_binary(fpath) or fpath.is_symlink() or _is_sensitive_file(fpath):
+                    continue
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                if st.st_size <= 0 or st.st_size > MAX_SEARCH_FILE_BYTES:
+                    continue
+                scanned_files += 1
+                if scanned_files > max_scan_files:
+                    hits.append(f"... (已扫描上限 {max_scan_files} 个文件)")
+                    return "\n".join(hits)
+                try:
+                    raw = fpath.read_bytes()
+                    if b"\x00" in raw[:2048]:
+                        continue
+                    text = raw.decode("utf-8", errors="ignore")
+                except OSError:
+                    continue
+                rel = format_repo_file_ref(alias, fpath.relative_to(root).as_posix())
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if pattern.search(line):
+                        snippet = line.strip()
+                        if len(snippet) > 180:
+                            snippet = snippet[:180] + "…"
+                        hits.append(f"{rel}:{lineno}: {snippet}")
+                        if len(hits) >= cap:
+                            hits.append(f"... (已达命中上限 {cap} 条)")
+                            return "\n".join(hits)
 
     return "\n".join(hits) if hits else f"(未找到与 `{q}` 匹配的内容)"
 
@@ -453,12 +823,14 @@ def read_file(
     path: str,
     start_line: int = 1,
     end_line: Optional[int] = None,
+    *,
+    linked_repos: Any = None,
+    repo: Optional[str] = None,
 ) -> str:
-    """Reads a bounded slice of lines from a UTF-8 file inside `workspace`."""
+    """Reads a bounded slice of lines from a UTF-8 file inside `workspace` or an enabled linked repo."""
     try:
-        root = workspace.resolve()
-        target = _safe_resolve(root, path)
-    except ValueError as exc:
+        resolved_alias, root, target = _safe_resolve_repo(workspace, linked_repos, path, repo=repo)
+    except (PermissionError, ValueError, FileNotFoundError) as exc:
         return f"ERROR: {exc}"
 
     if not target.exists():
@@ -488,7 +860,7 @@ def read_file(
     if s > total:
         return f"(文件共 {total} 行，start_line={s} 超出范围)"
 
-    rel = target.relative_to(root).as_posix()
+    rel = format_repo_file_ref(resolved_alias, target.relative_to(root).as_posix())
     out: List[str] = [f"FILE: {rel} (lines {s}-{e} of {total})"]
     byte_budget = MAX_READ_FILE_BYTES
     for idx in range(s, e + 1):
@@ -509,17 +881,15 @@ def read_file_structured(
     *,
     context_before: int = 18,
     default_window: int = 140,
+    linked_repos: Any = None,
+    repo: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Reads a bounded, read-only slice of a UTF-8 workspace file for in-app code preview."""
+    """Reads a bounded, read-only slice of a UTF-8 file from main workspace or an enabled linked repo."""
     base_path, hl_start, hl_end = parse_file_reference(path)
     if not base_path:
         raise ValueError("文件路径不能为空")
 
-    root = workspace.resolve()
-    try:
-        target = _safe_resolve(root, base_path)
-    except ValueError as exc:
-        raise PermissionError(str(exc)) from exc
+    resolved_alias, root, target = _safe_resolve_repo(workspace, linked_repos, base_path, repo=repo)
 
     if not target.exists():
         raise FileNotFoundError(f"文件不存在: {base_path}")
@@ -547,12 +917,15 @@ def read_file_structured(
     all_lines = raw.decode("utf-8", errors="replace").splitlines()
     total = len(all_lines)
     rel = target.relative_to(root).as_posix()
+    display_path = format_repo_file_ref(resolved_alias, rel)
     lang = target.suffix.lower().lstrip(".")
 
     if total == 0:
         return {
             "ok": True,
-            "path": rel,
+            "path": display_path,
+            "rel_path": rel,
+            "repo_alias": resolved_alias or "",
             "language": lang,
             "start_line": 0,
             "end_line": 0,
@@ -603,7 +976,9 @@ def read_file_structured(
 
     return {
         "ok": True,
-        "path": rel,
+        "path": display_path,
+        "rel_path": rel,
+        "repo_alias": resolved_alias or "",
         "language": lang,
         "start_line": s,
         "end_line": actual_end,
@@ -617,13 +992,23 @@ def read_file_structured(
     }
 
 
-def execute_readonly_tool(workspace: Path, name: str, arguments: Dict[str, Any]) -> str:
+def execute_readonly_tool(
+    workspace: Path,
+    name: str,
+    arguments: Dict[str, Any],
+    *,
+    linked_repos: Any = None,
+) -> str:
+    repo = arguments.get("repo")
+    repo_arg = str(repo).strip() if repo is not None else None
     if name == "list_dir":
         return list_dir(
             workspace,
             path=str(arguments.get("path", ".")),
             depth=int(arguments.get("depth", 2) or 2),
             limit=int(arguments.get("limit", 100) or 100),
+            linked_repos=linked_repos,
+            repo=repo_arg,
         )
     if name == "search_code":
         return search_code(
@@ -631,6 +1016,8 @@ def execute_readonly_tool(workspace: Path, name: str, arguments: Dict[str, Any])
             query=str(arguments.get("query", "")),
             glob=str(arguments.get("glob", "")),
             max_results=int(arguments.get("max_results", 25) or 25),
+            linked_repos=linked_repos,
+            repo=repo_arg,
         )
     if name == "read_file":
         return read_file(
@@ -638,11 +1025,19 @@ def execute_readonly_tool(workspace: Path, name: str, arguments: Dict[str, Any])
             path=str(arguments.get("path", "")),
             start_line=int(arguments.get("start_line", 1) or 1),
             end_line=arguments.get("end_line"),
+            linked_repos=linked_repos,
+            repo=repo_arg,
         )
     return f"ERROR: 未知或不允许的只读工具: {name}"
 
 
-def gather_keyword_context(workspace: Path, transcript_text: str, max_hits: int = 18) -> str:
+def gather_keyword_context(
+    workspace: Path,
+    transcript_text: str,
+    max_hits: int = 18,
+    *,
+    linked_repos: Any = None,
+) -> str:
     """Lightweight keyword search fallback for API models that do not support tool calling."""
     # Extract identifiers / ASCII technical tokens & common API-like paths
     tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_/-]{2,28}", transcript_text or "")
@@ -664,8 +1059,15 @@ def gather_keyword_context(workspace: Path, transcript_text: str, max_hits: int 
         return ""
     blocks: List[str] = []
     per_kw = max(3, max_hits // len(picked))
+    has_linked = bool(_build_enabled_repo_map(linked_repos))
     for kw in picked:
-        res = search_code(workspace, kw, max_results=per_kw)
+        res = search_code(
+            workspace,
+            kw,
+            max_results=per_kw,
+            linked_repos=linked_repos,
+            repo="*" if has_linked else None,
+        )
         if res and not res.startswith("(未找到") and not res.startswith("ERROR:"):
             blocks.append(f"### 关键词 `{kw}` 命中\n{res}")
     return "\n\n".join(blocks)
@@ -1424,6 +1826,7 @@ def normalize_and_merge_analysis(
     *,
     stage: str = "verified",
     turn_id: Optional[int] = None,
+    memory_ledger: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Normalizes schema fields, merges Fast/Slow stages safely, and protects user edits & deletions.
 
@@ -1528,7 +1931,8 @@ def normalize_and_merge_analysis(
             kept.setdefault("confidence_stage", "verified")
             norm_qs.append(kept)
 
-    # ── 2. Code Conflicts ───────────────────────────────────────────────────
+    # ── 2. Code Conflicts (including Cross-Meeting History Conflicts) ───────
+    ledger_whitelist = _build_ledger_whitelist(memory_ledger)
     prev_cs = [c for c in (prev.get("code_conflicts") or []) if isinstance(c, dict)]
     raw_cs = candidate.get("code_conflicts")
     norm_cs: List[Dict[str, Any]] = []
@@ -1550,13 +1954,28 @@ def normalize_and_merge_analysis(
             if p_match is not None and p_match.get("edited_by_user"):
                 kept = dict(p_match)
                 kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("conflict_type", "code")
+                kept.setdefault("history_ref", None)
                 kept.setdefault("edited_by_user", True)
                 norm_cs.append(kept)
                 continue
             if is_fast and p_match is not None and p_match.get("confidence_stage", "verified") == "verified":
                 kept = dict(p_match)
                 kept.setdefault("confidence_stage", "verified")
+                kept.setdefault("conflict_type", "code")
+                kept.setdefault("history_ref", None)
                 norm_cs.append(kept)
+                continue
+
+            # Anti-hallucination whitelist check for history_ref / history conflict types
+            resolved_ctype, verified_href = _verify_history_ref(
+                c.get("conflict_type"),
+                c.get("history_ref"),
+                title,
+                detail,
+                ledger_whitelist,
+            )
+            if resolved_ctype is None:
                 continue
 
             sev = str(c.get("severity") or "warning").strip().lower()
@@ -1571,6 +1990,8 @@ def normalize_and_merge_analysis(
                 "title": title or detail[:40],
                 "detail": detail,
                 "file": file_val,
+                "conflict_type": resolved_ctype,
+                "history_ref": verified_href,
                 "confidence_stage": stage_label,
                 "line_start": ls,
                 "line_end": le,
@@ -1580,7 +2001,11 @@ def normalize_and_merge_analysis(
                 entry_c["fast_turn_id"] = int(turn_id)
             norm_cs.append(entry_c)
     elif prev_cs:
-        norm_cs = [dict(c) for c in prev_cs]
+        for c in prev_cs:
+            kept = dict(c)
+            kept.setdefault("conflict_type", "code")
+            kept.setdefault("history_ref", None)
+            norm_cs.append(kept)
         used_prev_c = set(range(len(prev_cs)))
 
     for idx, pc in enumerate(prev_cs):
@@ -1589,6 +2014,8 @@ def normalize_and_merge_analysis(
         if pc.get("edited_by_user") or (is_fast and pc.get("confidence_stage", "verified") == "verified"):
             kept = dict(pc)
             kept.setdefault("confidence_stage", "verified")
+            kept.setdefault("conflict_type", "code")
+            kept.setdefault("history_ref", None)
             norm_cs.append(kept)
 
     # ── 3. Confirmed Requirements ───────────────────────────────────────────
@@ -1760,19 +2187,71 @@ def normalize_and_merge_analysis(
     }
 
 
-def _format_entry_refs(entry_ids: Any) -> str:
+def _build_entry_offset_map(transcript_entries: Optional[Sequence[Dict[str, Any]]]) -> Dict[int, int]:
+    offsets: Dict[int, int] = {}
+    for e in transcript_entries or ():
+        if not isinstance(e, dict):
+            continue
+        eid = e.get("id")
+        off = e.get("offset_sec")
+        if eid is None or off is None or isinstance(off, bool):
+            continue
+        try:
+            eid_int = int(eid)
+            off_int = int(off)
+        except (TypeError, ValueError):
+            continue
+        if eid_int > 0 and off_int >= 0:
+            offsets[eid_int] = off_int
+    return offsets
+
+
+def _load_workspace_entry_offsets(workspace: Path) -> Dict[int, int]:
+    jsonl = Path(workspace) / ".meeting-copilot" / "transcript.jsonl"
+    if not jsonl.is_file():
+        return {}
+    entries: List[Dict[str, Any]] = []
+    try:
+        for line in jsonl.read_text(encoding="utf-8", errors="ignore").splitlines():
+            ls = line.strip()
+            if not ls:
+                continue
+            try:
+                obj = json.loads(ls)
+                if isinstance(obj, dict):
+                    entries.append(obj)
+            except Exception:
+                continue
+    except OSError:
+        return {}
+    return _build_entry_offset_map(entries)
+
+
+def _format_entry_refs(entry_ids: Any, entry_offsets: Optional[Dict[int, int]] = None) -> str:
     ids = _normalize_entry_ids(entry_ids)
     if not ids:
         return ""
-    return "原话 " + "、".join(f"#{i}" for i in ids)
+    offsets = entry_offsets or {}
+    tokens: List[str] = []
+    for i in ids:
+        mmss = format_offset_mmss(offsets.get(i))
+        if mmss:
+            tokens.append(f"#{i:02d} · {mmss}")
+        else:
+            tokens.append(f"#{i}")
+    return "原话 " + "、".join(tokens)
 
 
-def _format_req_suffix(r: Dict[str, Any], include_owner_reason: bool = True) -> str:
+def _format_req_suffix(
+    r: Dict[str, Any],
+    include_owner_reason: bool = True,
+    entry_offsets: Optional[Dict[int, int]] = None,
+) -> str:
     parts: List[str] = []
     if include_owner_reason and r.get("owner_reason"):
         parts.append(str(r["owner_reason"]).strip())
     files = _normalize_related_files(r.get("related_files"))
-    refs = _format_entry_refs(r.get("source_entry_ids"))
+    refs = _format_entry_refs(r.get("source_entry_ids"), entry_offsets=entry_offsets)
     if refs:
         parts.append(refs)
     meta = f" _（{' · '.join(parts)}）_" if parts else ""
@@ -1787,6 +2266,7 @@ def render_prd_markdown(
     my_profile: Optional[Dict[str, Any]] = None,
     agent_name: str = "AI 助手",
     transcript_entries: Optional[List[Dict[str, Any]]] = None,
+    entry_offsets: Optional[Dict[int, int]] = None,
 ) -> str:
     """Renders a clean structured PRD draft from normalized `analysis.json`."""
     now_str = analysis.get("updated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1795,6 +2275,10 @@ def render_prd_markdown(
     qs = analysis.get("open_questions") or []
     cs = analysis.get("code_conflicts") or []
     rejected = analysis.get("rejected_decisions") or []
+    offsets = dict(entry_offsets or {})
+    if transcript_entries:
+        for k, v in _build_entry_offset_map(transcript_entries).items():
+            offsets.setdefault(k, v)
 
     me_reqs = [r for r in reqs if r.get("owner_type") == "me"]
     other_reqs = [r for r in reqs if r.get("owner_type") == "other"]
@@ -1817,7 +2301,10 @@ def render_prd_markdown(
     ]
     if me_reqs:
         for i, r in enumerate(me_reqs, 1):
-            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r)}")
+            lines.append(
+                f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}"
+                f"{_format_req_suffix(r, entry_offsets=offsets)}"
+            )
     else:
         lines.append("- 暂未识别到明确指派给我的需求。")
 
@@ -1825,14 +2312,20 @@ def render_prd_markdown(
     if other_reqs:
         for i, r in enumerate(other_reqs, 1):
             who = r.get("owner") or "其他同事"
-            lines.append(f"{i}. **{who}** · **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r)}")
+            lines.append(
+                f"{i}. **{who}** · **[{r.get('module', '通用')}]** {r.get('content', '')}"
+                f"{_format_req_suffix(r, entry_offsets=offsets)}"
+            )
     else:
         lines.append("- 暂无。")
 
     lines.extend(["", "### 2.3 待认领事项", ""])
     if open_reqs:
         for i, r in enumerate(open_reqs, 1):
-            lines.append(f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}{_format_req_suffix(r, include_owner_reason=False)}")
+            lines.append(
+                f"{i}. **[{r.get('module', '通用')}]** {r.get('content', '')}"
+                f"{_format_req_suffix(r, include_owner_reason=False, entry_offsets=offsets)}"
+            )
     else:
         lines.append("- 暂无。")
 
@@ -1855,7 +2348,7 @@ def render_prd_markdown(
         for i, d in enumerate(rejected, 1):
             proposal = str(d.get("proposal") or "").strip()
             reason = str(d.get("reason") or "").strip()
-            refs = _format_entry_refs(d.get("source_entry_ids"))
+            refs = _format_entry_refs(d.get("source_entry_ids"), entry_offsets=offsets)
             reason_txt = f" — {reason}" if reason else ""
             ref_txt = f" _（{refs}）_" if refs else ""
             lines.append(f"{i}. **{proposal}**{reason_txt}{ref_txt}")
@@ -1868,14 +2361,25 @@ def render_prd_markdown(
         for c in cs:
             sl = sev_label.get(str(c.get("severity", "warning")).lower(), "风险")
             ftag = f" (`{c['file']}`)" if c.get("file") else ""
-            lines.append(f"- **[{sl}] {c.get('title', '')}**{ftag}：{c.get('detail', '')}")
+            ctype = str(c.get("conflict_type") or "code").strip().lower()
+            href = c.get("history_ref") if isinstance(c.get("history_ref"), dict) else None
+            htag = ""
+            if ctype in ("history_decision", "history_rejected") and href:
+                hlbl = "否决方案重提" if ctype == "history_rejected" else "推翻往期拍板"
+                mdate = str(href.get("meeting_date") or "").strip()
+                mtitle = str(href.get("meeting_title") or "").strip()
+                src_desc = " ".join(x for x in (mdate, mtitle) if x)
+                htag = f" _（{hlbl} · {src_desc}）_" if src_desc else f" _（{hlbl}）_"
+            lines.append(f"- **[{sl}] {c.get('title', '')}**{ftag}{htag}：{c.get('detail', '')}")
     else:
         lines.append("- 暂未发现明显代码冲突。")
 
     if transcript_entries:
         lines.extend(["", "## 6. 原始语音转写记录", ""])
         for e in transcript_entries:
-            lines.append(f"- **[{e.get('ts', '')}] [{e.get('speaker', '')}]** {e.get('text', '')}")
+            mmss = format_offset_mmss(e.get("offset_sec"))
+            ts_lbl = f"{e.get('ts', '')} · {mmss}" if mmss else str(e.get("ts", ""))
+            lines.append(f"- **[{ts_lbl}] [{e.get('speaker', '')}]** {e.get('text', '')}")
 
     lines.append("")
     return "\n".join(lines)
@@ -1886,6 +2390,7 @@ def write_analysis_and_prd(
     analysis: Dict[str, Any],
     my_profile: Optional[Dict[str, Any]] = None,
     agent_name: str = "AI 助手",
+    entry_offsets: Optional[Dict[int, int]] = None,
 ) -> Tuple[Path, Path]:
     """Atomically writes `.meeting-copilot/analysis.json` and `PRD_draft.md`."""
     cdir = workspace / ".meeting-copilot"
@@ -1896,8 +2401,16 @@ def write_analysis_and_prd(
     tmp_a.write_text(json.dumps(analysis, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp_a, af)
 
+    offsets = entry_offsets if entry_offsets is not None else _load_workspace_entry_offsets(workspace)
     pf = cdir / "PRD_draft.md"
-    md = render_prd_markdown(workspace.name, str(workspace), analysis, my_profile=my_profile, agent_name=agent_name)
+    md = render_prd_markdown(
+        workspace.name,
+        str(workspace),
+        analysis,
+        my_profile=my_profile,
+        agent_name=agent_name,
+        entry_offsets=offsets,
+    )
     tmp_p = pf.with_suffix(".md.tmp")
     tmp_p.write_text(md, encoding="utf-8")
     os.replace(tmp_p, pf)
