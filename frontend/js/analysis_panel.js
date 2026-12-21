@@ -1,23 +1,25 @@
-/* HearParse · Open Questions (FLIP), Code Conflicts, Confirmed Requirements & Rejected Decisions */
+/* HearParse · Live 55/45 Workbench (Conflicts, Questions w/ FLIP, Requirements & Rejected) */
 import {
-  $, buildLinkMaps, compactAlerts, escapeHtml, formatEntryAnchorLabel,
-  formatHistoryShortDate, formatOffsetMmss, hooks, icon,
-  keyC, keyD, keyQ, keyR, pad2, parseRepoFileRef, positionSegThumb, reducedMotion,
+  $, buildLinkMaps, buildOrphanProofMeta, compactAlerts, escapeHtml, formatEntryAnchorLabel,
+  formatHistoryShortDate, formatOffsetMmss, hooks, icon, isCompactViewport,
+  keyC, keyD, keyQ, keyR, pad2, parseRepoFileRef, reducedMotion,
   seen, showToast, state, ui, writeClipboard,
 } from "./store.js";
 import { api } from "./api.js";
 
-
+/* ───────── Compact Companion Tabs ───────── */
 export function setCompactTab(tab) {
   if (!["questions", "conflicts", "reqs", "transcript"].includes(tab)) return;
   ui.compactTab = tab;
   if (tab === "questions") compactAlerts.questions = false;
   if (tab === "conflicts") compactAlerts.conflicts = false;
-  const main = $("mainWorkspace");
-  if (main) main.dataset.ctab = tab;
+  const view = $("viewLive");
+  if (view) view.dataset.ctab = tab;
   renderCompactTabs();
-  if (tab === "reqs") requestAnimationFrame(() => positionSegThumb($("reqSeg"), false));
-  if (tab === "conflicts") requestAnimationFrame(syncConflictOverflow);
+  if (isCompactViewport()) {
+    if (tab === "transcript") hooks.openEvidenceDrawer("transcript");
+    else if (ui.evidenceOpen) hooks.closeEvidenceDrawer();
+  }
 }
 
 export function renderCompactTabs() {
@@ -30,6 +32,7 @@ export function renderCompactTabs() {
   if ($("ctCntC")) $("ctCntC").textContent = String(cLen);
   if ($("ctCntR")) $("ctCntR").textContent = String(rLen);
   if ($("ctCntT")) $("ctCntT").textContent = String(tLen);
+  if ($("cmpConflictDot")) $("cmpConflictDot").hidden = cLen <= 0;
   const nav = $("compactTabs");
   if (!nav) return;
   nav.querySelectorAll("button[data-ctab]").forEach((btn) => {
@@ -40,7 +43,7 @@ export function renderCompactTabs() {
   });
 }
 
-
+/* ───────── Freshness & Fast→Slow Stage Receipts (Zero Backend Changes) ───────── */
 export function primeSeen() {
   const a = state.analysis || {};
   seen.questions = new Set((a.open_questions || []).map(keyQ));
@@ -52,6 +55,8 @@ export function primeSeen() {
   ui.rejectedExpanded = false;
   compactAlerts.questions = false;
   compactAlerts.conflicts = false;
+  ui.fastStartedAt.clear();
+  ui.verifiedReceipts.clear();
   ui.seenPrimed = true;
 }
 
@@ -81,31 +86,38 @@ export function markFresh() {
   scan(a.confirmed_requirements || [], keyR, seen.requirements);
   scan(a.rejected_decisions || [], keyD, seen.rejected);
   clearTimeout(ui.freshTimer);
-  ui.freshTimer = setTimeout(() => { ui.freshIds = new Set(); }, 2200);
+  ui.freshTimer = setTimeout(() => { ui.freshIds = new Set(); }, 2000);
 }
 
-function updateKpiCounter(nextVal) {
-  const el = $("cntQuestions");
-  el.textContent = pad2(nextVal);
-  el.classList.toggle("is-zero", nextVal === 0);
-  if (ui.prevQCount !== null && ui.prevQCount !== nextVal && !reducedMotion()) {
-    el.classList.remove("roll-up", "roll-down");
-    void el.offsetWidth;
-    el.classList.add(nextVal > ui.prevQCount ? "roll-up" : "roll-down");
-  }
-  ui.prevQCount = nextVal;
+function trackFastSlowStages(analysis) {
+  const now = Date.now();
+  const trackList = (items, keyFn, fileCountFn) => {
+    (items || []).forEach((it) => {
+      if (!it) return;
+      const k = keyFn(it);
+      if (it.confidence_stage === "fast") {
+        if (!ui.fastStartedAt.has(k)) ui.fastStartedAt.set(k, now);
+      } else if (ui.fastStartedAt.has(k)) {
+        const elapsed = Math.max(0.2, (now - ui.fastStartedAt.get(k)) / 1000).toFixed(1);
+        const fCnt = fileCountFn(it);
+        ui.verifiedReceipts.set(k, fCnt > 0 ? `已核验 ${fCnt} 文件 · ${elapsed}s` : `核验完成 · ${elapsed}s`);
+        ui.fastStartedAt.delete(k);
+      }
+    });
+  };
+  trackList(analysis.code_conflicts, keyC, (c) => (c.file ? 1 : 0));
+  trackList(analysis.open_questions, keyQ, (q) => (q.related_files || []).filter(Boolean).length);
+  trackList(analysis.confirmed_requirements, keyR, (r) => (r.related_files || []).filter(Boolean).length);
 }
 
-function stageBadgeHtml(item) {
-  if (!item || item.confidence_stage !== "fast") return "";
-  return `<span class="stage-badge is-fast" title="快检通道初步预警，后台正在深度核验代码行号">快检中…</span>`;
-}
-
+/* ───────── Copy Single Card for Chat ───────── */
 export function formatCardForChat(category, item) {
   if (!item) return "";
   if (category === "requirement") {
     const ot = item.owner_type || "unassigned";
-    const owner = ot === "me" ? (item.owner || (state.my_profile && state.my_profile.display_label) || "我") : (ot === "other" ? (item.owner || "其他同事") : "待认领");
+    const owner = ot === "me"
+      ? (item.owner || (state.my_profile && state.my_profile.display_label) || "我")
+      : (ot === "other" ? (item.owner || "其他同事") : "待认领");
     const mod = item.module || "通用";
     const files = (item.related_files || []).filter(Boolean);
     const fTxt = files.length ? `（关联代码：${files.join("、")}）` : "";
@@ -114,7 +126,7 @@ export function formatCardForChat(category, item) {
   if (category === "question") {
     const prio = String(item.priority || "medium").toLowerCase();
     const pLbl = prio === "high" ? "P0" : (prio === "low" ? "补充" : "P1");
-    const reason = item.reason ? ` — ${item.reason}` : "";
+    const reason = item.reason ? ` - ${item.reason}` : "";
     const files = (item.related_files || []).filter(Boolean);
     const fTxt = files.length ? `（关联代码：${files.join("、")}）` : "";
     return `【待确认｜${pLbl}】${item.question || ""}${reason}${fTxt}`;
@@ -133,7 +145,7 @@ export function formatCardForChat(category, item) {
     return `【${tag}】${item.title || ""}${detail}${fTxt}${hTxt}`;
   }
   if (category === "rejected") {
-    const reason = item.reason ? ` — 原因：${item.reason}` : "";
+    const reason = item.reason ? ` - 原因：${item.reason}` : "";
     return `【已否决方案】${item.proposal || ""}${reason}`;
   }
   return "";
@@ -156,77 +168,168 @@ export async function copyCardForChat(category, itemId) {
   showToast("已复制该条结论，可直接粘贴至飞书/钉钉群");
 }
 
+/* ───────── De-Pillified Metadata Helpers (Zero Pill Soup · Orphan-Proof) ───────── */
 function ideBtnTitle() {
   const map = { vscode: "VS Code", cursor: "Cursor", windsurf: "Windsurf", pycharm: "PyCharm", idea: "IntelliJ IDEA", auto: "本地 IDE", custom: "自定义编辑器" };
   const pref = (state.settings && state.settings.preferred_ide) || "vscode";
   return `在 ${map[pref] || "本地 IDE"} 中打开并定位行号`;
 }
 
-export function chipsHtml(files) {
+function codeMetaUnits(files) {
   const list = (files || []).filter(Boolean);
-  if (!list.length) return "";
+  if (!list.length) return [];
   const ideTitle = escapeHtml(ideBtnTitle());
-  return `<div class="chips">${list.map((f) => {
+  return list.map((f) => {
     const parsed = parseRepoFileRef(f);
-    const repoTag = parsed.alias
-      ? `<span class="chip-repo-badge" title="关联只读仓库：${escapeHtml(parsed.alias)}">${escapeHtml(parsed.alias)}</span>`
-      : "";
-    return `<span class="chip-group">` +
-      `<button class="chip" type="button" data-preview-file="${escapeHtml(f)}" title="点击只读预览源码：${escapeHtml(f)}">${icon("file")}${repoTag}<span>${escapeHtml(parsed.rel || f)}</span></button>` +
-      `<button class="chip-ide-btn" type="button" data-open-ide="${escapeHtml(f)}" title="${ideTitle}" aria-label="${ideTitle}：${escapeHtml(f)}">${icon("ext")}</button>` +
-    `</span>`;
-  }).join("")}</div>`;
+    const display = parsed.alias ? `[${parsed.alias}]/${parsed.rel}` : (parsed.rel || f);
+    return `<button class="meta-link" type="button" data-preview-file="${escapeHtml(f)}" title="在右侧证据抽屉只读预览：${escapeHtml(f)}">${escapeHtml(display)}</button>` +
+      `<button class="meta-ide" type="button" data-open-ide="${escapeHtml(f)}" title="${ideTitle}" aria-label="${ideTitle}：${escapeHtml(f)}">IDE</button>`;
+  });
 }
 
-export function entryRefChipsHtml(ids) {
-  const list = (Array.isArray(ids) ? ids : [])
+function compactAnchorUnit(ids, linkedFallback = null) {
+  const nums = (Array.isArray(ids) ? ids : [])
     .map((n) => parseInt(String(n).replace(/^#/, ""), 10))
     .filter((n) => Number.isFinite(n) && n > 0);
-  if (!list.length) return "";
-  return list.map((id) => {
+  if (!nums.length && linkedFallback && linkedFallback.id) {
+    const mmss = formatOffsetMmss(linkedFallback.offset_sec);
+    const lbl = mmss ? `#${pad2(linkedFallback.id)} · ${mmss}` : `#${pad2(linkedFallback.id)}`;
+    return `<button class="meta-link" type="button" data-jump-eid="${escapeHtml(linkedFallback.id)}" title="在右侧抽屉定位原话 ${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`;
+  }
+  if (!nums.length) return "";
+  const dedup = Array.from(new Set(nums));
+  return dedup.map((id) => {
     const lbl = formatEntryAnchorLabel(id) || `#${pad2(id)}`;
-    return `<button class="src-ref-btn" type="button" data-jump-eid="${id}" title="跳转到原话 ${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`;
-  }).join("");
+    return `<button class="meta-link" type="button" data-jump-eid="${id}" title="在右侧抽屉定位原话 ${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`;
+  }).join(`<span class="meta-dot" aria-hidden="true">/</span>`);
 }
 
-function historyConflictBadgeHtml(c) {
-  const ctype = String((c && c.conflict_type) || "code").toLowerCase();
-  const href = c && c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
-  if (!href || (ctype !== "history_decision" && ctype !== "history_rejected")) return "";
-  const shortDate = formatHistoryShortDate(href.meeting_date);
-  const label = ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板";
-  const cls = ctype === "history_rejected" ? "is-rejected" : "is-decision";
-  const txt = shortDate ? `${label} · ${shortDate}` : label;
-  return `<span class="hist-badge ${cls}" title="来自历史会议：${escapeHtml(href.meeting_title || href.archive_id)}">${escapeHtml(txt)}</span>`;
-}
-
-function historyConflictFooterHtml(c) {
+function historyMetaUnit(c) {
   const ctype = String((c && c.conflict_type) || "code").toLowerCase();
   const href = c && c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
   if (!href || !href.archive_id || (ctype !== "history_decision" && ctype !== "history_rejected")) return "";
-  const title = href.meeting_title || href.archive_id;
-  const datePart = href.meeting_date ? `（${href.meeting_date}）` : "";
-  return `<div class="hist-ref-row">` +
-    `<button class="hist-ref-btn" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}" title="点击查看该历史归档的完整原结论与否决原因">` +
-      `<span>来源会议：${escapeHtml(title)}${escapeHtml(datePart)}</span>` +
-      `<span class="hist-ref-act">查看原结论 →</span>` +
-    `</button>` +
-  `</div>`;
+  const shortDate = formatHistoryShortDate(href.meeting_date);
+  const label = ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板";
+  const txt = shortDate ? `${label} · ${shortDate}` : label;
+  return `<button class="meta-link is-hist" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}" title="在右侧抽屉回溯历史会议：${escapeHtml(href.meeting_title || href.archive_id)}">${escapeHtml(txt)} →</button>`;
 }
 
-function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
-  const container = $("questionsList");
-  if (!qs.length) {
-    container.innerHTML = `<div class="empty-box"><div class="glyph">问</div><h3>暂无待确认追问</h3><p>讨论开始后，AI 会对照当前工作区代码，在这里实时列出边界条件、字段定义与缺失细节。</p></div>`;
+function tailProvenanceHtml(item, key) {
+  if (item && item.confidence_stage === "fast") {
+    return `<span class="meta-fast">${icon("spin")}<span>快检初判 · 正在深查行号</span></span>`;
+  }
+  if (key && ui.verifiedReceipts.has(key)) {
+    return `<span class="mono">${escapeHtml(ui.verifiedReceipts.get(key))}</span>`;
+  }
+  if (item && item.edited_by_user) {
+    return `<span class="meta-locked">已审定</span>`;
+  }
+  return `<span>AI</span>`;
+}
+
+/* Kept exported for History Drawer & Review Workbench compatibility */
+export function chipsHtml(files) {
+  const units = codeMetaUnits(files);
+  if (!units.length) return "";
+  return buildOrphanProofMeta(units);
+}
+
+export function entryRefChipsHtml(ids) {
+  const u = compactAnchorUnit(ids);
+  return u ? `<span class="meta-unit">${u}</span>` : "";
+}
+
+/* ───────── Conflicts (Left Column Top · Zero-Conflict 1-Line Collapse) ───────── */
+export function syncConflictOverflow() {
+  // No-op in v1.4 55/45 split (left column scrolls naturally without truncated height clamps)
+}
+
+export function toggleConflictExpand() {
+  // No-op in v1.4 55/45 split
+}
+
+export function renderConflicts(cs) {
+  const sec = $("secConflicts");
+  const list = $("conflictsList");
+  const meta = $("liveConflictMeta");
+  const jCnt = $("jumpCntC");
+  const jBtn = $("jumpBtnC");
+  const jDot = $("jumpConflictDot");
+
+  const n = cs.length;
+  ui.prevConflictCount = n;
+  if (sec) sec.classList.toggle("is-zero", n === 0);
+  if (meta) meta.textContent = n ? `${n} 项预警` : "无风险";
+  if (jCnt) jCnt.textContent = String(n);
+  if (jBtn) jBtn.classList.toggle("is-alert", n > 0);
+  if (jDot) jDot.className = n > 0 ? "dot-conflict" : "dot-ok";
+
+  if (!list) return;
+  if (!n) {
+    list.innerHTML = `<div class="conflict-zero-row"><span class="dot-ok"></span><span>当前未发现代码或历史冲突</span></div>`;
     return;
   }
 
-  // Preserve focus & capture BEFORE rects for FLIP
+  list.innerHTML = cs.map((c) => {
+    const raw = String(c.severity || "warning").toLowerCase();
+    const isHigh = raw === "critical" || raw === "error" || raw === "high" || raw === "严重" || raw === "高";
+    const ctype = String(c.conflict_type || "code").toLowerCase();
+    const isHist = Boolean(c.history_ref && (ctype === "history_decision" || ctype === "history_rejected"));
+    const badgeLabel = isHist
+      ? "历史冲突"
+      : ({ critical: "严重", error: "严重", high: "高风险", warning: "警告", medium: "警告", low: "提示", info: "提示" }[raw] || (c.severity || "风险"));
+    const badgeCls = (isHist || isHigh) ? "badge-conflict" : "badge-warn";
+    const k = keyC(c);
+    const isFast = c.confidence_stage === "fast";
+
+    const units = [
+      ...codeMetaUnits(c.file ? [c.file] : []),
+      compactAnchorUnit(c.source_entry_ids),
+      historyMetaUnit(c),
+    ].filter(Boolean);
+
+    return `<article class="doc-row is-conflict ${c.edited_by_user ? "is-human-edited" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(c.id || "")}">
+      ${isFast ? `<span class="stage-spin" title="快检初判中">${icon("spin")}</span>` : ""}
+      <div class="item-body">
+        <div class="item-top">
+          <div class="item-top-l">
+            <span class="badge ${badgeCls}">${escapeHtml(badgeLabel)}</span>
+          </div>
+          <div class="item-actions">
+            <button class="row-act" type="button" data-copy-card="conflict:${escapeHtml(c.id || "")}" title="复制该条冲突预警" aria-label="复制该条冲突预警">${icon("copy")}<span>复制</span></button>
+          </div>
+        </div>
+        <div class="item-title">${escapeHtml(c.title)}</div>
+        ${c.detail ? `<p class="item-desc">${escapeHtml(c.detail)}</p>` : ""}
+        ${buildOrphanProofMeta(units, tailProvenanceHtml(c, k))}
+      </div>
+    </article>`;
+  }).join("");
+}
+
+/* ───────── Open Questions (Left Column · FLIP Glide on Tick) ───────── */
+function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
+  const container = $("questionsList");
+  const openCount = qs.filter((q) => !q.resolved).length;
+  const clearedCount = qs.length - openCount;
+  ui.prevQCount = openCount;
+
+  if ($("jumpCntQ")) $("jumpCntQ").textContent = String(openCount);
+  if ($("liveQMeta")) {
+    $("liveQMeta").textContent = clearedCount > 0 ? `${openCount} 待清 · ${clearedCount} 已问清` : `${openCount} 待清`;
+  }
+  if (!container) return;
+
+  if (!qs.length) {
+    container.innerHTML = `<div class="doc-empty">暂无待确认追问。开始收听或输入发言后，听析会结合代码实时列出缺失细节与边界问题。</div>`;
+    return;
+  }
+
   const activeBtn = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-toggle-q]");
   const focusedQid = activeBtn ? activeBtn.dataset.toggleQ : null;
   const oldRects = new Map();
   if (useFlip && !reducedMotion()) {
-    container.querySelectorAll(".q-card[data-qid]").forEach((el) => {
+    container.querySelectorAll(".doc-row[data-qid]").forEach((el) => {
       oldRects.set(el.dataset.qid, el.getBoundingClientRect().top);
     });
   }
@@ -241,39 +344,45 @@ function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
   container.innerHTML = sorted.map(({ q }) => {
     const prio = (q.priority || "medium").toLowerCase();
     const isRes = !!q.resolved;
-    const prioLabel = isRes ? "已问清" : (prio === "high" ? "P0 优先追问" : (prio === "low" ? "补充" : "P1 建议确认"));
-    const prioCls = isRes ? "green" : (prio === "high" ? "orange-solid" : (prio === "low" ? "neutral" : "azure"));
+    const isFast = q.confidence_stage === "fast";
     const k = keyQ(q);
     const linked = qToEntry.get(q.id);
-    const isFast = q.confidence_stage === "fast";
-    return `<article class="q-card prio-${escapeHtml(prio)} ${isRes ? "resolved" : ""} ${isFast ? "is-fast-stage" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-qid="${escapeHtml(k)}" data-item-id="${escapeHtml(q.id || "")}">
-      <button class="tick" type="button" role="checkbox" aria-checked="${isRes ? "true" : "false"}" aria-label="${isRes ? "标记为未确认" : "标记为已确认"}" data-toggle-q="${escapeHtml(q.id)}">${icon("check")}</button>
-      <div class="q-body">
-        <div class="q-top">
-          <span class="q-meta">
-            <span class="pill ${prioCls}">${prioLabel}</span>
-            ${q.id ? `<span class="q-id">${escapeHtml(String(q.id).toUpperCase())}</span>` : ""}
-          </span>
-          <span style="display:inline-flex;align-items:center;gap:6px">
-            ${stageBadgeHtml(q)}
-            ${linked ? (() => {
-              const mmss = formatOffsetMmss(linked.offset_sec);
-              const lbl = mmss ? `#${pad2(linked.id)} · ${mmss}` : `关联原话 ${linked.ts}`;
-              return `<button class="q-jump" type="button" data-jump-eid="${escapeHtml(linked.id)}" title="跳转到原话 #${pad2(linked.id)}">${escapeHtml(lbl)}</button>`;
-            })() : ""}
-            <button class="card-copy-btn" type="button" data-copy-card="question:${escapeHtml(q.id || "")}" title="一键复制该条追问" aria-label="复制该条追问">${icon("copy")}</button>
-          </span>
+    const badgeHtml = isRes
+      ? ""
+      : (prio === "high"
+        ? `<span class="badge badge-warn">P0</span>`
+        : (prio === "low" ? `<span class="badge badge-neutral">补充</span>` : `<span class="badge badge-neutral">P1</span>`));
+
+    const units = [
+      ...codeMetaUnits(q.related_files),
+      compactAnchorUnit(q.source_entry_ids, linked),
+    ].filter(Boolean);
+
+    const leadControl = isFast
+      ? `<span class="stage-spin" title="快检初判中">${icon("spin")}</span>`
+      : `<button class="q-tick" type="button" role="checkbox" aria-checked="${isRes ? "true" : "false"}" aria-label="${isRes ? "标记为未确认" : "标记为已问清"}" data-toggle-q="${escapeHtml(q.id)}">${icon("check")}</button>`;
+
+    return `<article class="doc-row ${isRes ? "is-resolved" : ""} ${q.edited_by_user ? "is-human-edited" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-qid="${escapeHtml(k)}" data-item-id="${escapeHtml(q.id || "")}">
+      ${leadControl}
+      <div class="item-body">
+        <div class="item-top">
+          <div class="item-top-l">
+            ${badgeHtml}
+            ${isRes ? `<span>已问清</span>` : ""}
+          </div>
+          <div class="item-actions">
+            <button class="row-act" type="button" data-copy-card="question:${escapeHtml(q.id || "")}" title="复制该条追问" aria-label="复制该条追问">${icon("copy")}<span>复制</span></button>
+          </div>
         </div>
-        <h3 class="q-title">${escapeHtml(q.question)}</h3>
-        ${q.reason ? `<p class="q-reason">${escapeHtml(q.reason)}</p>` : ""}
-        ${chipsHtml(q.related_files)}
+        <div class="item-title">${escapeHtml(q.question)}</div>
+        ${q.reason ? `<p class="item-desc">${escapeHtml(q.reason)}</p>` : ""}
+        ${buildOrphanProofMeta(units, tailProvenanceHtml(q, k))}
       </div>
     </article>`;
   }).join("");
 
-  // Apply FLIP vertical glide on cards that changed position
   if (oldRects.size > 0 && !reducedMotion()) {
-    container.querySelectorAll(".q-card[data-qid]").forEach((el) => {
+    container.querySelectorAll(".doc-row[data-qid]").forEach((el) => {
       const prevTop = oldRects.get(el.dataset.qid);
       if (prevTop === undefined) return;
       const dy = prevTop - el.getBoundingClientRect().top;
@@ -282,7 +391,7 @@ function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
       el.style.transform = `translateY(${dy}px)`;
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          el.style.transition = "transform .34s cubic-bezier(.22, 1, .36, 1)";
+          el.style.transition = "transform 300ms var(--ease-out)";
           el.style.transform = "";
           el.addEventListener("transitionend", () => { el.style.transition = ""; }, { once: true });
         });
@@ -296,104 +405,10 @@ function renderQuestionsWithFlip(qs, qToEntry, useFlip) {
   }
 }
 
-let conflictsExpanded = false;
-export function syncConflictOverflow() {
-  const mod = $("modConflict");
-  const list = $("conflictsList");
-  const btn = $("btnConflictExpand");
-  const lbl = $("conflictExpandLabel");
-  const fade = $("conflictFade");
-  const moreBtn = $("conflictMoreBtn");
-  if (!mod || !list || !btn || !fade) return;
-  const cards = list.querySelectorAll(".c-card");
-  if (!cards.length) {
-    conflictsExpanded = false;
-    mod.classList.remove("is-expanded");
-    btn.hidden = true;
-    fade.classList.remove("show");
-    return;
-  }
-  const overflowPx = list.scrollHeight - list.clientHeight;
-  const overflows = overflowPx > 28;
-  btn.hidden = !overflows && !conflictsExpanded;
-  btn.setAttribute("aria-expanded", String(conflictsExpanded));
-  lbl.textContent = conflictsExpanded ? "收起" : "展开";
-
-  const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 12;
-  const showFade = overflows && !atBottom && !conflictsExpanded && (cards.length > 2 || overflowPx > 56);
-  fade.classList.toggle("show", showFade);
-  if (showFade && moreBtn) {
-    const listBottom = list.getBoundingClientRect().bottom - 14;
-    let hiddenCount = 0;
-    cards.forEach((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.top + Math.min(28, r.height * 0.5) > listBottom) hiddenCount++;
-    });
-    moreBtn.textContent = hiddenCount > 0 ? `还有 ${hiddenCount} 条 · 展开` : "展开全部";
-  }
-}
-
-let conflictSyncTimer = 0;
-export function toggleConflictExpand() {
-  const mod = $("modConflict");
-  if (!mod || mod.classList.contains("is-empty")) return;
-  conflictsExpanded = !conflictsExpanded;
-  mod.classList.toggle("is-expanded", conflictsExpanded);
-  if (!conflictsExpanded) $("conflictsList").scrollTop = 0;
-  syncConflictOverflow();
-  clearTimeout(conflictSyncTimer);
-  conflictSyncTimer = setTimeout(syncConflictOverflow, 320);
-}
-
-export function renderConflicts(cs) {
-  const mod = $("modConflict");
-  const badge = $("cntConflicts");
-  const list = $("conflictsList");
-  badge.textContent = cs.length ? `${pad2(cs.length)} 预警` : "00 冲突";
-  badge.className = `pill round mono ${cs.length ? "crimson" : "green"}`;
-  const roseFromZero = ui.prevConflictCount === 0 && cs.length > 0;
-  ui.prevConflictCount = cs.length;
-  mod.classList.toggle("is-empty", cs.length === 0);
-  if (roseFromZero && !reducedMotion()) {
-    mod.classList.remove("is-alert-pop");
-    void mod.offsetWidth;
-    mod.classList.add("is-alert-pop");
-  }
-
-  if (!cs.length) {
-    list.innerHTML = `<div class="c-empty">${icon("checkc")}<span>暂未发现与现有代码的冲突或架构风险</span></div>`;
-    syncConflictOverflow();
-    return;
-  }
-  list.innerHTML = cs.map((c) => {
-    const raw = String(c.severity || "warning").toLowerCase();
-    const isHigh = raw === "critical" || raw === "error" || raw === "high" || raw === "严重" || raw === "高";
-    const sevLabel = { critical: "严重", error: "严重", high: "高风险", warning: "警告", medium: "警告", low: "提示", info: "提示" }[raw] || (c.severity || "风险");
-    const k = keyC(c);
-    const isFast = c.confidence_stage === "fast";
-    const histBadge = historyConflictBadgeHtml(c);
-    const histFoot = historyConflictFooterHtml(c);
-    const isHist = Boolean(histBadge);
-    return `<article class="c-card ${isHigh ? "" : "sev-warn"} ${isHist ? "is-history-conflict" : ""} ${isFast ? "is-fast-stage" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(c.id || "")}">
-      <div class="c-top">
-        <span class="pill ${isHigh ? "crimson" : "amber"}">${escapeHtml(sevLabel)}</span>
-        ${histBadge}
-        <h3 class="c-title">${escapeHtml(c.title)}</h3>
-        ${stageBadgeHtml(c)}
-        <button class="card-copy-btn" type="button" data-copy-card="conflict:${escapeHtml(c.id || "")}" title="一键复制该条冲突预警" aria-label="复制该条冲突预警" style="margin-left:${isFast ? "2px" : "auto"}">${icon("copy")}</button>
-      </div>
-      ${c.detail ? `<p class="c-detail">${escapeHtml(c.detail)}</p>` : ""}
-      ${chipsHtml(c.file ? [c.file] : [])}
-      ${histFoot}
-    </article>`;
-  }).join("");
-  requestAnimationFrame(syncConflictOverflow);
-}
-
+/* ───────── Confirmed Requirements (Right Column · Human/AI Ink Contrast) ───────── */
 export function renderRequirements(reqs) {
-  const badge = $("cntReqs");
-  badge.textContent = `${pad2(reqs.length)} 已定`;
-  badge.className = `pill round mono ${reqs.length ? "green" : "neutral"}`;
+  if ($("jumpCntR")) $("jumpCntR").textContent = String(reqs.length);
+  if ($("liveReqMeta")) $("liveReqMeta").textContent = `${reqs.length} 项`;
 
   const normType = (r) => {
     const t = String(r.owner_type || "unassigned").toLowerCase();
@@ -401,20 +416,21 @@ export function renderRequirements(reqs) {
   };
   const cnt = { all: reqs.length, me: 0, other: 0, unassigned: 0 };
   reqs.forEach((r) => cnt[normType(r)]++);
-  $("fCntAll").textContent = cnt.all;
-  $("fCntMe").textContent = cnt.me;
-  $("fCntOther").textContent = cnt.other;
-  $("fCntUn").textContent = cnt.unassigned;
+  if ($("fCntAll")) $("fCntAll").textContent = String(cnt.all);
+  if ($("fCntMe")) $("fCntMe").textContent = String(cnt.me);
+  if ($("fCntOther")) $("fCntOther").textContent = String(cnt.other);
+  if ($("fCntUn")) $("fCntUn").textContent = String(cnt.unassigned);
 
   const list = $("reqsList");
+  if (!list) return;
   if (!reqs.length) {
-    list.innerHTML = `<div class="empty-box" style="padding:20px 10px"><div class="glyph" style="font-size:30px">定</div><h3>暂无已明确需求</h3><p>双方敲定的需求会归档在此，并在上方按负责人筛选。</p></div>`;
+    list.innerHTML = `<div class="doc-empty">暂无已明确需求。会议中敲定的共识会按负责人自动归类沉淀在此。</div>`;
     return;
   }
 
   const filtered = ui.reqOwnerFilter === "all" ? reqs : reqs.filter((r) => normType(r) === ui.reqOwnerFilter);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-box" style="padding:20px 10px"><h3>该分类下暂无需求</h3><p>切换上方分段器查看其他需求。</p></div>`;
+    list.innerHTML = `<div class="doc-empty">当前筛选分类下暂无需求，切换上方标签查看全部。</div>`;
     return;
   }
 
@@ -422,145 +438,141 @@ export function renderRequirements(reqs) {
   list.innerHTML = filtered.map((r) => {
     const ot = normType(r);
     const idx = reqs.indexOf(r) + 1;
-    const ownerTxt = ot === "me" ? `归我 · ${String(r.owner || myLbl).replace(/\(我\)$/, "")}` : (ot === "other" ? (r.owner || "其他同事") : "待认领");
-    const tone = ot === "me" ? "green" : (ot === "other" ? "azure" : "neutral");
+    const ownerTxt = ot === "me"
+      ? `归我 · ${String(r.owner || myLbl).replace(/\(我\)$/, "")}`
+      : (ot === "other" ? (r.owner || "其他同事") : "待认领");
+    const badgeCls = ot === "me" ? "badge-ok" : "badge-neutral";
     const k = keyR(r);
-    const isFast = r.confidence_stage === "fast";
-    return `<article class="r-row ${isFast ? "is-fast-stage" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(r.id || "")}">
-      <span class="r-idx">${pad2(idx)}</span>
-      <div class="r-body">
-        <div class="r-meta">
-          <span class="pill ${tone}">${escapeHtml(ownerTxt)}</span>
-          <span class="r-mod">${escapeHtml(r.module || "通用模块")}</span>
-          ${stageBadgeHtml(r)}
-          <button class="card-copy-btn" type="button" data-copy-card="requirement:${escapeHtml(r.id || "")}" title="一键复制该条需求（适合发飞书/钉钉群）" aria-label="复制该条需求" style="margin-left:${isFast ? "2px" : "auto"}">${icon("copy")}</button>
+    const units = [
+      ...codeMetaUnits(r.related_files),
+      compactAnchorUnit(r.source_entry_ids),
+    ].filter(Boolean);
+
+    return `<article class="doc-row ${r.edited_by_user ? "is-human-edited" : ""} ${ui.freshIds.has(k) ? "is-fresh" : ""}" data-item-id="${escapeHtml(r.id || "")}">
+      <span class="row-idx">${pad2(idx)}</span>
+      <div class="item-body">
+        <div class="item-top">
+          <div class="item-top-l">
+            <span class="badge ${badgeCls}">${escapeHtml(ownerTxt)}</span>
+            ${r.module ? `<span>${escapeHtml(r.module)}</span>` : ""}
+          </div>
+          <div class="item-actions">
+            <button class="row-act" type="button" data-copy-card="requirement:${escapeHtml(r.id || "")}" title="复制该条需求（适合发飞书/钉钉群）" aria-label="复制该条需求">${icon("copy")}<span>复制</span></button>
+          </div>
         </div>
-        <p class="r-text">${escapeHtml(r.content)}</p>
-        ${r.owner_reason ? `<span class="r-why">依据：${escapeHtml(r.owner_reason)}</span>` : ""}
-        ${((r.related_files && r.related_files.length) || (r.source_entry_ids && r.source_entry_ids.length))
-          ? `<div class="r-refs">${chipsHtml(r.related_files)}${entryRefChipsHtml(r.source_entry_ids)}</div>`
-          : ""}
+        <div class="item-title">${escapeHtml(r.content)}</div>
+        ${r.owner_reason ? `<p class="item-desc">依据：${escapeHtml(r.owner_reason)}</p>` : ""}
+        ${buildOrphanProofMeta(units, tailProvenanceHtml(r, k))}
       </div>
     </article>`;
   }).join("");
-
-  requestAnimationFrame(() => positionSegThumb($("reqSeg"), false));
 }
 
+/* ───────── Rejected Proposals (Right Column Bottom · Default Collapsed) ───────── */
 export function toggleRejectedSection() {
   ui.rejectedExpanded = !ui.rejectedExpanded;
-  const box = $("rejSection");
   const btn = $("btnRejToggle");
   const list = $("rejectedList");
-  if (!box || !btn || !list) return;
-  box.classList.toggle("is-open", ui.rejectedExpanded);
-  btn.setAttribute("aria-expanded", String(ui.rejectedExpanded));
-  list.hidden = !ui.rejectedExpanded;
+  if (btn) btn.setAttribute("aria-expanded", String(ui.rejectedExpanded));
+  if (list) list.hidden = !ui.rejectedExpanded;
 }
 
 export function renderRejected(items) {
   const arr = Array.isArray(items) ? items : [];
-  const box = $("rejSection");
-  const badge = $("cntRejected");
+  const cntEl = $("cntRejected");
+  const jCnt = $("jumpCntD");
   const btn = $("btnRejToggle");
   const list = $("rejectedList");
-  if (!box || !badge || !btn || !list) return;
-  badge.textContent = String(arr.length);
-  badge.className = `pill round mono ${arr.length ? "neutral" : "neutral"}`;
-  box.classList.toggle("is-open", ui.rejectedExpanded);
-  btn.setAttribute("aria-expanded", String(ui.rejectedExpanded));
+  if (cntEl) cntEl.textContent = String(arr.length);
+  if (jCnt) jCnt.textContent = String(arr.length);
+  if (btn) btn.setAttribute("aria-expanded", String(ui.rejectedExpanded));
+  if (!list) return;
   list.hidden = !ui.rejectedExpanded;
+
   if (!arr.length) {
-    list.innerHTML = `<div class="rej-empty">评审中讨论过但最终被否决/放弃的方案会记录在此，避免混入正式需求。</div>`;
+    list.innerHTML = `<div class="doc-empty">评审中被否决或放弃的方案会记录在此，避免后续会议重提。</div>`;
     return;
   }
   list.innerHTML = arr.map((d) => {
     const k = keyD(d);
-    const refs = entryRefChipsHtml(d.source_entry_ids);
-    return `<article class="rej-item ${ui.freshIds.has(k) ? "is-fresh" : ""}">
-      <div class="rej-head">
-        <span class="rej-tag">已否决</span>
+    const units = [compactAnchorUnit(d.source_entry_ids)].filter(Boolean);
+    return `<article class="rej-row ${ui.freshIds.has(k) ? "is-fresh" : ""}">
+      <div class="rej-row-top">
         <span class="rej-prop">${escapeHtml(d.proposal || "")}</span>
-        <button class="card-copy-btn" type="button" data-copy-card="rejected:${escapeHtml(d.id || "")}" title="一键复制该条否决记录" aria-label="复制该条否决记录" style="margin-left:auto">${icon("copy")}</button>
+        <button class="row-act" type="button" data-copy-card="rejected:${escapeHtml(d.id || "")}" title="复制该条否决记录" aria-label="复制该条否决记录">${icon("copy")}</button>
       </div>
-      ${d.reason ? `<p class="rej-reason">原因：${escapeHtml(d.reason)}</p>` : ""}
-      ${refs ? `<div class="r-refs">${refs}</div>` : ""}
+      ${d.reason ? `<p class="rej-why">原因：${escapeHtml(d.reason)}</p>` : ""}
+      ${units.length ? buildOrphanProofMeta(units) : ""}
     </article>`;
   }).join("");
 }
 
+/* ───────── Live Header & Master Render ───────── */
+function deriveMeetingTitle(summary) {
+  const clean = String(summary || "").trim();
+  if (clean && !clean.startsWith("等待选择工作区")) {
+    const first = clean.split(/[。！？!?\n]/)[0].trim();
+    if (first) return first.length > 30 ? first.slice(0, 30) + "…" : first;
+  }
+  const ws = state.workspace_name || "";
+  return ws ? `${ws} · 实时听析` : "实时听析工作台";
+}
+
 export function renderAnalysis(opts = {}) {
   const a = state.analysis || {};
+  trackFastSlowStages(a);
+
   const qs = a.open_questions || [];
   const cs = a.code_conflicts || [];
   const reqs = a.confirmed_requirements || [];
+  const rejs = a.rejected_decisions || [];
 
-  const openQs = qs.filter((q) => !q.resolved);
-  const cleared = qs.length - openQs.length;
-  const p0 = openQs.filter((q) => String(q.priority || "").toLowerCase() === "high").length;
-  const p1 = openQs.filter((q) => {
-    const p = String(q.priority || "medium").toLowerCase();
-    return p !== "high" && p !== "low";
-  }).length;
+  if ($("liveTitle")) $("liveTitle").textContent = deriveMeetingTitle(a.summary);
+  if ($("liveWsMono")) $("liveWsMono").textContent = state.workspace_name || "未选择工作区";
+  if ($("summaryText")) $("summaryText").textContent = a.summary || "等待选择工作区并接入 AI 助手，讨论开始后自动提炼会议背景与核心结论…";
 
-  updateKpiCounter(openQs.length);
-  $("qSubline").textContent = qs.length
-    ? `${cleared} 项已问清 · 勾选后平滑沉底重排`
-    : "讨论开始后结合代码实时生成";
-  $("qPrioPills").innerHTML = `
-    <span class="pill round orange">P0 · ${p0}</span>
-    <span class="pill round azure-bd">P1 · ${p1}</span>
-    <span class="pill round neutral">已清 · ${cleared}</span>`;
-
-  $("summaryText").textContent = a.summary || "等待选择工作区并接入 AI 助手…";
   const timeStr = a.updated_at ? String(a.updated_at).replace(/^\d{4}-\d{2}-\d{2}\s+/, "") : "";
-  const stageSuffix = a.analysis_stage === "fast" ? "快检完成 · 核验中" : "已同步";
-  $("summaryTime").textContent = timeStr ? `${timeStr} ${stageSuffix}` : "";
-  if (opts.flashLede) {
-    const w = $("summaryStrip");
-    w.classList.remove("flash");
-    void w.offsetWidth;
-    w.classList.add("flash");
-  }
+  const stageSuffix = a.analysis_stage === "fast" ? "快检中" : "已同步";
+  if ($("liveSyncTime")) $("liveSyncTime").textContent = timeStr ? `${timeStr} ${stageSuffix}` : "待同步";
 
-  // Preserve scroll positions for smooth in-place fast -> verified replacement
-  const qScrollEl = $("questionsList");
-  const cScrollEl = $("conflictsList");
-  const rScrollEl = $("reqsList");
-  const prevQScroll = qScrollEl ? qScrollEl.scrollTop : 0;
-  const prevCScroll = cScrollEl ? cScrollEl.scrollTop : 0;
-  const prevRScroll = rScrollEl ? rScrollEl.scrollTop : 0;
+  // Preserve independent column scroll positions on smooth fast -> verified replacement
+  const leftCol = $("liveColLeft");
+  const rightCol = $("liveColRight");
+  const prevL = leftCol ? leftCol.scrollTop : 0;
+  const prevR = rightCol ? rightCol.scrollTop : 0;
 
   const { qToEntry } = buildLinkMaps();
-  renderQuestionsWithFlip(qs, qToEntry, !!opts.flip);
   renderConflicts(cs);
+  renderQuestionsWithFlip(qs, qToEntry, !!opts.flip);
   renderRequirements(reqs);
-  renderRejected(a.rejected_decisions || []);
+  renderRejected(rejs);
 
-  if (qScrollEl) qScrollEl.scrollTop = prevQScroll;
-  if (cScrollEl) cScrollEl.scrollTop = prevCScroll;
-  if (rScrollEl) rScrollEl.scrollTop = prevRScroll;
+  if (leftCol) leftCol.scrollTop = prevL;
+  if (rightCol) rightCol.scrollTop = prevR;
+
   renderCompactTabs();
+  hooks.syncAuditStrip();
   if (opts.syncLinks && (state.transcript || []).length) hooks.renderTranscript(true);
-  if ($("prdDrawer").classList.contains("open")) hooks.renderPrdBody();
+  if ($("prdDrawer") && $("prdDrawer").classList.contains("open")) hooks.renderPrdBody();
   hooks.renderPipeline();
 }
 
 export function setReqFilter(f) {
   ui.reqOwnerFilter = f;
-  $("reqSeg").querySelectorAll("button[data-filter]").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.filter === f));
-  });
-  positionSegThumb($("reqSeg"), true);
+  const seg = $("reqSeg");
+  if (seg) {
+    seg.querySelectorAll("button[data-filter]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.filter === f));
+    });
+  }
   renderRequirements((state.analysis && state.analysis.confirmed_requirements) || []);
 }
-
 
 export async function triggerAnalysis() {
   const connected = !!(state.agent_status && state.agent_status.connected);
   const readyDef = (state.ai_runner && state.ai_runner.ready_default) || {};
   if (!connected && !readyDef.available) {
-    showToast("尚未接入 AI 助手，请先点击「AI 助手 · 接入」（转写已保存）");
+    showToast("尚未接入 AI 助手，请先连接本机 CLI 或配置 API Key");
     hooks.openAgentModal();
     return;
   }
@@ -579,12 +591,11 @@ export async function triggerAnalysis() {
 }
 
 export async function toggleQuestion(qid, btnEl) {
-  // Immediate tactile check pop before FLIP reorder (160ms pause for visual confirmation)
-  const card = btnEl && btnEl.closest(".q-card");
+  const row = btnEl && btnEl.closest(".doc-row");
   const target = (state.analysis && state.analysis.open_questions || []).find((q) => String(q.id) === String(qid));
-  if (card && target && !reducedMotion()) {
+  if (row && target && !reducedMotion()) {
     const nextRes = !target.resolved;
-    card.classList.toggle("resolved", nextRes);
+    row.classList.toggle("is-resolved", nextRes);
     btnEl.setAttribute("aria-checked", String(nextRes));
   }
   try {
@@ -603,13 +614,5 @@ export async function toggleQuestion(qid, btnEl) {
 }
 
 export function initAnalysisListeners() {
-  const cList = $("conflictsList");
-  if (cList) cList.addEventListener("scroll", syncConflictOverflow, { passive: true });
-  const modC = $("modConflict");
-  if (modC) {
-    modC.addEventListener("transitionend", (e) => {
-      if (e.propertyName === "max-height") syncConflictOverflow();
-    });
-  }
-  window.addEventListener("resize", () => requestAnimationFrame(syncConflictOverflow), { passive: true });
+  // Handled via event delegation in main.js
 }

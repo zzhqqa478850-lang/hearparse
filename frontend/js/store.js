@@ -30,6 +30,17 @@ export function mergeState(patch) {
 }
 
 export const ui = {
+  theme: "light",
+  stage: "prep", // "prep" | "live" | "review"
+  stageAutoInit: false,
+  auditStripOpen: false,
+  evidenceOpen: false,
+  evidenceTab: "transcript",
+  evidenceWidth: 440,
+  takeoverWidth: null,
+  activeHistoryId: "",
+  fastStartedAt: new Map(),
+  verifiedReceipts: new Map(),
   reqOwnerFilter: "all",
   prdView: "preview",
   settingsTab: "ws",
@@ -39,7 +50,7 @@ export const ui = {
   prevQCount: null,
   prevConflictCount: null,
   rejectedExpanded: false,
-  compactTab: "questions",
+  compactTab: "conflicts",
   unseenTx: 0,
   pendingFlipTimer: 0,
   reviewMode: false,
@@ -88,6 +99,13 @@ export const hooks = {
   exitReviewMode: () => {},
   onReviewAnalysisUpdated: () => {},
   exitCompactAndUnpin: () => {},
+  syncShellStage: () => {},
+  applyTheme: () => {},
+  invalidateAudioThemeCache: () => {},
+  openEvidenceDrawer: () => {},
+  closeEvidenceDrawer: () => {},
+  syncAuditStrip: () => {},
+  loadHistoryDrawer: () => {},
 };
 
 export function registerHooks(map) {
@@ -146,6 +164,22 @@ export function formatHistoryShortDate(meetingDate) {
   const raw = String(meetingDate || "").trim();
   const m = raw.match(/^\d{4}-(\d{2}-\d{2})/);
   return m ? m[1] : raw;
+}
+
+/* Build orphan-proof borderless metadata line: glues trailing provenance (AI / 已审定) to the preceding unit */
+export function buildOrphanProofMeta(units, tailHtml = "") {
+  const clean = (Array.isArray(units) ? units : []).filter(Boolean);
+  const tail = String(tailHtml || "").trim();
+  if (!clean.length && !tail) return "";
+  if (tail && clean.length) {
+    const last = clean[clean.length - 1];
+    clean[clean.length - 1] = `<span class="meta-unit">${last}<span class="meta-dot" aria-hidden="true">·</span>${tail}</span>`;
+  } else if (tail) {
+    clean.push(`<span class="meta-unit">${tail}</span>`);
+  }
+  return `<div class="meta-line">${clean
+    .map((u, i) => (i === 0 ? `<span class="meta-unit">${u}</span>` : `<span class="meta-unit"><span class="meta-dot" aria-hidden="true">·</span>${u}</span>`))
+    .join("")}</div>`;
 }
 
 export function showToast(msg, tone) {
@@ -256,6 +290,12 @@ export const keyC = (c) => c.id || "c:" + c.title;
 export const keyR = (r) => r.id || "r:" + r.content;
 export const keyD = (d) => d.id || "d:" + d.proposal;
 
+
+export function isAiReady() {
+  const ag = state.agent_status || {};
+  const runner = state.ai_runner || {};
+  return Boolean(ag.connected || (runner.ready_default && runner.ready_default.available));
+}
 
 export function hasSessionContent() {
   if ((state.transcript || []).length > 0) return true;

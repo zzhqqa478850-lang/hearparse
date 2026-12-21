@@ -1,11 +1,25 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="color-scheme" content="light" />
+  <meta name="color-scheme" content="light" id="metaColorScheme" />
   <link rel="icon" href="/favicon.ico" type="image/x-icon" />
   <title>听析 HearParse · 会议声音到需求规格</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("hearparse_theme");
+        var theme = saved === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.getElementById("metaColorScheme");
+        if (meta) meta.setAttribute("content", theme);
+      } catch (_) {}
+      if (location.search.indexOf("desktop=1") !== -1 || typeof window.pywebview !== "undefined") {
+        document.documentElement.classList.add("is-desktop");
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="/css/base.css" />
   <link rel="stylesheet" href="/css/components.css" />
   <link rel="stylesheet" href="/css/layout.css" />
@@ -32,6 +46,14 @@
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
       <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+      <symbol id="i-drawer" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect class="ico-pane" x="15" y="5.5" width="4.5" height="13" rx="1"/><path d="M14.5 4v16"/></symbol>
+      <symbol id="i-rail" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect class="ico-pane" x="4.5" y="5.5" width="4.5" height="13" rx="1"/><path d="M9.5 4v16"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></symbol>
+      <symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 12v0M8 8v8M12 5v14M16 9v6M20 12v0"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7v4M15 7v4M7 11h10v2a5 5 0 0 1-10 0zM12 18v3"/></symbol>
+      <symbol id="i-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M21 12a9 9 0 0 0-9-9"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M15 4.5 19.5 9l-3 1.5-2.5 2.5.5 4-2 2-3.5-3.5L4.5 20l4.5-4.5-3.5-3.5 2-2 4 .5 2.5-2.5z"/></symbol>
       <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4z"/></symbol>
       <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
@@ -39,12 +61,6 @@
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     </defs>
   </svg>
-
-  <script>
-    if (location.search.indexOf("desktop=1") !== -1 || typeof window.pywebview !== "undefined") {
-      document.documentElement.classList.add("is-desktop");
-    }
-  </script>
 
   <!-- Frameless Desktop Edge Resize Strips -->
   <div class="win-rz" data-dir="n" aria-hidden="true"></div>
@@ -56,32 +72,39 @@
   <div class="win-rz" data-dir="sw" aria-hidden="true"></div>
   <div class="win-rz" data-dir="se" aria-hidden="true"></div>
 
-  <a class="skip-link" href="#mainWorkspace">跳到工作区内容</a>
+  <a class="skip-link" href="#stageHost">跳到主舞台</a>
 
-  <div class="app">
-    <!-- ───────── 1. Unified Integrated Titlebar ───────── -->
+  <div class="app" id="appRoot">
+    <!-- ───────── 1. Unified Integrated Titlebar (r5 Lifecycle Main Lane) ───────── -->
     <header class="titlebar" id="appTitlebar">
       <div class="tb-left">
         <div class="tb-brand">
           <div class="app-squircle" aria-hidden="true">听</div>
-          <h1 class="brand-name"><strong>听析</strong><span>HearParse</span></h1>
+          <h1 class="brand-name"><strong>听析</strong></h1>
         </div>
         <span class="tb-sep" aria-hidden="true"></span>
-        <button class="ws-pill" type="button" id="btnWsPill" onclick="openSettingsModal('ws')" title="切换项目工作区">
+        <button class="ghost-btn ws-pill" type="button" id="btnWsPill" onclick="openSettingsModal('ws')" title="切换或管理主工作区与关联只读仓库">
           <svg class="i"><use href="#i-folder"/></svg>
           <span class="ws-lbl is-empty" id="tbWsName">未选择工作区</span>
+          <span class="ws-extra" id="tbLinkedBadge" hidden></span>
           <span class="ws-ro">只读</span>
-          <svg class="i ws-chev"><use href="#i-chev"/></svg>
         </button>
+        <span class="cmp-only cmp-stage" id="cmpStageStatus"><span class="lane-live-dot" id="cmpLiveDot" hidden></span><span id="cmpStageLbl">待机</span></span>
       </div>
 
-      <ol class="pipe-rail" id="pipeRail" aria-label="运行链路状态">
-        <li class="pipe-pill" id="pipePill" aria-hidden="true"></li>
-        <li class="p-node clickable" id="nodeListen" data-state="idle" role="button" tabindex="0" onclick="focusListenButton()" title="点击定位到「开始收听」主控按钮"><span class="p-dot"></span><span class="p-num">01</span><span class="p-name" data-label="收听">收听</span><span class="p-st" id="nodeListenState">待机</span></li>
-        <li class="p-node clickable" id="nodeAsr" data-state="idle" role="button" tabindex="0" onclick="openSettingsModal('audio')" title="点击查看或切换语音识别引擎"><span class="p-dot"></span><span class="p-num">02</span><span class="p-name" data-label="转写">转写</span><span class="p-st" id="nodeAsrState">待加载</span></li>
-        <li class="p-node clickable" id="nodeAgent" data-state="idle" role="button" tabindex="0" onclick="openAgentModal()" title="点击查看 AI 助手接入指引"><span class="p-dot"></span><span class="p-num">03</span><span class="p-name" data-label="分析">分析</span><span class="p-st" id="nodeAgentState">未接入</span></li>
-        <li class="p-node clickable" id="nodeDoc" data-state="idle" role="button" tabindex="0" onclick="openPrdDrawer()" title="点击打开 PRD 磨砂预览抽屉"><span class="p-dot"></span><span class="p-num">04</span><span class="p-name" data-label="成文">成文</span><span class="p-st" id="nodeDocState">00</span></li>
-      </ol>
+      <nav class="stage-lane" id="stageLane" aria-label="会议生命周期主航道">
+        <button class="lane-step" type="button" data-lane="prep" id="lanePrep" aria-current="step" onclick="setAppStage('prep')" title="会前：选项目、连 AI、检查音频">
+          <span class="lane-num" id="lanePrepNum">1</span><span>准备</span>
+        </button>
+        <span class="lane-arrow" aria-hidden="true">→</span>
+        <button class="lane-step" type="button" data-lane="live" id="laneLive" onclick="setAppStage('live')" title="会中：边听边对照代码抓冲突、列追问">
+          <span class="lane-num" id="laneLiveNum">2</span><span>旁听</span><span class="lane-live-dot" id="laneLiveDot" hidden aria-hidden="true"></span>
+        </button>
+        <span class="lane-arrow" aria-hidden="true">→</span>
+        <button class="lane-step" type="button" data-lane="review" id="laneReview" onclick="setAppStage('review')" title="会后：确认冲突与归属，导出 PRD">
+          <span class="lane-num" id="laneReviewNum">3</span><span>审定</span>
+        </button>
+      </nav>
 
       <div class="tb-right">
         <span class="upd-pill" id="updatePill" hidden>
@@ -89,22 +112,37 @@
           <button type="button" onclick="dismissUpdateBanner(event)" aria-label="忽略此版本提醒" title="忽略此版本">×</button>
         </span>
         <span class="link-pill" id="linkState" data-state="ok" role="status" title="本地服务连接正常">本地服务</span>
-        <button class="review-toggle-pill" id="btnReviewMode" type="button" onclick="toggleReviewMode()" aria-pressed="false" title="切换到宽屏会后交互式 PRD 审定台">
-          <svg class="i"><use href="#i-review"/></svg>
-          <span id="btnReviewModeLabel">审定台</span>
+        <button class="ghost-btn hide-cmp" id="btnAuditToggle" type="button" hidden aria-pressed="false" onclick="toggleAuditStrip()" title="展开或收起顶部单行实时原话审计条">
+          <svg class="i"><use href="#i-wave"/></svg>
+          <span>监听条</span>
         </button>
-        <button class="me-pill" type="button" onclick="openSettingsModal('profile')" title="设置我在会议中的姓名、别名与岗位职责">
+        <button class="ghost-btn hide-cmp" id="btnDrawerToggle" type="button" hidden aria-pressed="false" onclick="toggleEvidenceDrawer()" title="按需展开或收起右侧证据抽屉（转写 / 源码 / 历史）">
+          <svg class="i"><use href="#i-drawer"/></svg>
+          <span>证据</span>
+          <span class="tb-cnt mono" id="topTxCount">00</span>
+        </button>
+        <span class="tb-sep hide-cmp" id="tbToolSep" hidden aria-hidden="true"></span>
+        <button class="ghost-btn me-pill" type="button" id="btnProfileTop" onclick="openSettingsModal('profile')" title="设置我在会议中的姓名、别名与岗位职责">
           <span class="me-av" id="meAvatar">我</span>
           <span id="mePillLabel">设置身份</span>
         </button>
-        <button class="tb-icon-btn" id="btnCompactMode" type="button" onclick="toggleCompactMode()" aria-label="贴边伴随模式" aria-pressed="false" title="切换贴边伴随模式（窄屏单栏）">
+        <button class="ghost-icon tb-icon-btn" id="btnThemeTop" type="button" onclick="toggleTheme()" aria-label="切换暖纸面 / 暖石墨主题" title="切换暖纸面亮色 / 暖石墨暗色">
+          <svg class="i" id="icoTheme"><use href="#i-moon"/></svg>
+        </button>
+        <button class="ghost-icon tb-icon-btn hide-cmp" id="btnCmdOpen" type="button" onclick="openCmdPalette()" aria-label="快捷动作面板" title="快捷动作面板 (Ctrl+K)">
+          <span class="kbd">⌘K</span>
+        </button>
+        <button class="ghost-icon tb-icon-btn cmp-only" id="btnHistoryCmp" type="button" onclick="openSessionEndModal('manual', 'archives')" aria-label="历史归档" title="历史归档与管理">
+          <svg class="i"><use href="#i-clock"/></svg>
+        </button>
+        <button class="ghost-icon tb-icon-btn cmp-only" id="btnSettingsCmp" type="button" onclick="openSettingsModal('ws')" aria-label="控制台设置" title="控制台设置">
+          <svg class="i"><use href="#i-gear"/></svg>
+        </button>
+        <button class="ghost-icon tb-icon-btn" id="btnCompactMode" type="button" onclick="toggleCompactMode()" aria-label="贴边伴随模式" aria-pressed="false" title="切换贴边伴随模式（窄屏单栏）">
           <svg class="i"><use href="#i-sidebar"/></svg>
         </button>
-        <button class="tb-icon-btn pin-desktop-only" id="btnPinTop" type="button" onclick="togglePinTop()" aria-label="窗口置顶" aria-pressed="false" title="切换窗口置顶">
+        <button class="ghost-icon tb-icon-btn pin-desktop-only" id="btnPinTop" type="button" onclick="togglePinTop()" aria-label="窗口置顶" aria-pressed="false" title="切换窗口置顶">
           <svg class="i"><use href="#i-pin"/></svg>
-        </button>
-        <button class="tb-icon-btn" type="button" onclick="openSettingsModal('audio')" aria-label="控制台设置" title="控制台设置">
-          <svg class="i"><use href="#i-gear"/></svg>
         </button>
         <div class="win-ctls" role="group" aria-label="窗口控制">
           <span class="win-ctls-sep" aria-hidden="true"></span>
@@ -122,371 +160,388 @@
       </div>
     </header>
 
-    <!-- ───────── 2. Upper Acoustic Deck + Dockable Dynamic Island ───────── -->
-    <div class="deck-stage" id="deckStage">
-      <div class="island-dock" id="liveIslandDock" aria-hidden="true">
-        <div class="mini-island-anchor" id="miniIslandAnchor">
-          <div class="mini-island" id="miniIsland" role="button" tabindex="0" aria-label="展开实时声纹控制舱" title="点击展开完整声纹控制舱">
-            <span class="mi-aura top" id="miAuraTop" aria-hidden="true"></span>
-            <span class="mi-aura bot" id="miAuraBot" aria-hidden="true"></span>
-            <span class="mi-live">
-              <span class="mi-dot" aria-hidden="true"></span>
-              <span class="mi-timer" id="miniTimer">00:00</span>
-            </span>
-            <span class="mi-legend" aria-hidden="true">
-              <span class="mi-leg-a" id="miLegA">听</span>
-              <span class="mi-leg-b" id="miLegB">说</span>
-            </span>
-            <span class="mi-wave-wrap" aria-hidden="true">
-              <canvas id="miniWaveCanvas"></canvas>
-            </span>
-            <span class="mi-sep" aria-hidden="true"></span>
-            <span class="mi-actions">
-              <button class="mi-btn" type="button" onclick="event.stopPropagation(); triggerAnalysis()" aria-label="立即分析" title="立即让 AI 分析当前会议">
-                <svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>
-              </button>
-              <button class="mi-btn mi-exp" id="btnMiniExpand" type="button" onclick="event.stopPropagation(); dockScope(false, true)" aria-label="展开声纹舱" title="展开完整声纹控制舱">
-                <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
-              </button>
-              <button class="mi-btn mi-stop" id="btnMiniStop" type="button" onclick="event.stopPropagation(); toggleAudio()" aria-label="停止收听" title="停止收听">
-                <span class="mi-stop-sq" aria-hidden="true"></span>
-              </button>
-            </span>
+    <!-- ───────── 1b. 3C Optional 32px Single-Line Live Audit Strip (Live Only) ───────── -->
+    <div class="audit-wrap is-suppressed" id="auditWrap" aria-hidden="true">
+      <div class="audit-inner">
+        <div class="audit-strip">
+          <div class="audit-l" id="auditJumpArea" role="button" tabindex="0" onclick="openEvidenceDrawer('transcript')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openEvidenceDrawer('transcript');}" title="点击展开右侧实时转写抽屉">
+            <span class="audit-dot is-idle" id="auditDot"></span>
+            <span class="audit-spk" id="auditSpk">待机</span>
+            <span class="audit-quote" id="auditQuote">等待实时语音转写或手动输入发言…</span>
+          </div>
+          <div class="audit-r">
+            <span class="audit-stage" id="auditStageTxt">待分析</span>
+            <button type="button" class="audit-jump" id="btnAuditOpenTx" onclick="openEvidenceDrawer('transcript')">看转写 →</button>
           </div>
         </div>
       </div>
+    </div>
 
-      <section class="deck" id="acousticDeck" aria-label="声学与主控舱">
-      <!-- Module 1: Transport Pod -->
-      <div class="pod transport">
-        <div class="tr-head">
-          <span class="tr-title">
-            <span class="tr-label">声学采集</span>
-            <button class="help-dot is-sm" type="button" data-help="capture" aria-label="查看「声学采集」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
-          </span>
-          <span class="live-badge" id="liveBadge">待机</span>
+    <!-- ───────── 2. Body Shell: Left Tool Rail + Main Stage Host ───────── -->
+    <div class="body-shell" id="bodyShell">
+      <aside class="nav-rail" id="navRail" aria-label="辅助工具">
+        <div class="rail-group">
+          <span class="rail-cap">工具</span>
+          <button class="rail-item" type="button" id="btnRailHistory" onclick="openSessionEndModal('manual', 'archives')" title="历史归档：回看往期会议的拍板、否决与归档">
+            <svg class="ico"><use href="#i-clock"/></svg>
+            <span class="rail-lbl">历史</span>
+            <span class="rail-dot" id="railHistCnt" hidden>0</span>
+          </button>
+          <button class="rail-item" type="button" id="btnRailMcp" onclick="openMcpSettings()" title="AI 接入：本机 AI 客户端一键 MCP 接入与快捷提示词">
+            <svg class="ico"><use href="#i-plug"/></svg>
+            <span class="rail-lbl">AI 接入</span>
+          </button>
+          <button class="rail-item" type="button" id="btnRailSettings" onclick="openSettingsModal('ws')" title="设置：项目仓库、声源识别、主题与偏好">
+            <svg class="ico"><use href="#i-gear"/></svg>
+            <span class="rail-lbl">设置</span>
+          </button>
         </div>
 
-        <button class="action-key" id="btnToggleAudio" type="button" aria-pressed="false" onclick="toggleAudio()">
-          <span class="ak-ring r1" aria-hidden="true"></span>
-          <span class="ak-ring r2" aria-hidden="true"></span>
-          <span class="ak-wave-clip" aria-hidden="true"><canvas id="akWave"></canvas></span>
-          <span class="ak-left">
-            <span class="ak-well">
-              <span class="ak-glyph"></span>
-              <span class="ak-eq" aria-hidden="true"><i></i><i></i><i></i></span>
-            </span>
-            <span class="lbl">开始收听</span>
-          </span>
-          <span class="ak-tag" id="akTag">IDLE</span>
-        </button>
-
-        <div class="cc-row" role="group" aria-label="快速开关">
-          <label class="cc-tile t-azure" title="采集电脑播放的对方声音（系统音频内录）">
-            <input type="checkbox" id="chkLoopback" checked onchange="toggleChannel('loopback')" />
-            <span class="cc-top"><span class="cc-led"></span><span class="cc-state" id="stLoopback">ON</span></span>
-            <span class="cc-lbl">对方声音</span>
-          </label>
-          <label class="cc-tile t-green" title="采集本地麦克风（我的声音）">
-            <input type="checkbox" id="chkMic" checked onchange="toggleChannel('mic')" />
-            <span class="cc-top"><span class="cc-led"></span><span class="cc-state" id="stMic">ON</span></span>
-            <span class="cc-lbl">麦克风</span>
-          </label>
-          <label class="cc-tile t-orange" title="每积累几句新发言自动通知已接入的 AI 助手更新分析">
-            <input type="checkbox" id="chkAutoTrigger" checked onchange="saveAutoTrigger()" />
-            <span class="cc-top"><span class="cc-led"></span><span class="cc-state" id="stAuto">ON</span></span>
-            <span class="cc-lbl">自动分析</span>
-          </label>
+        <div class="rail-group">
+          <button class="rail-profile" id="btnRailProfile" type="button" onclick="openSettingsModal('profile')" title="我的会议身份：点击修改称呼、别名与岗位">
+            <span class="me-av" id="railMeAv">我</span>
+            <span class="rail-lbl" id="railMeName">身份</span>
+          </button>
         </div>
-      </div>
+      </aside>
 
-      <!-- Module 2: Recessed Optical Black-Glass Scope -->
-      <div class="scope-shell" id="scopeShell" aria-label="双通道实时声学示波器">
-        <div class="scope-top">
-          <div class="scope-chs">
-            <div class="scope-ch ch-a" id="chRowLoop">
-              <span class="bar-mark"></span>
-              <span class="ch-code">CH-A</span>
-              <span class="ch-name">对方声音</span>
-              <span class="ch-val" id="valLoopback">0% · -∞ dB</span>
+      <div class="stage-host" id="stageHost" tabindex="-1">
+        <!-- ── VIEW 1A: New-User Step Onboarding (Zero Technical Jargon) ── -->
+        <section class="onb-view" id="viewOnboard" aria-label="新用户首次引导">
+          <div class="onb-canvas">
+            <h2 class="onb-title">开会听需求，实时查代码</h2>
+            <p class="onb-sub">不用拉机器人进会，边听会议边对照你的本地代码抓冲突、列追问。</p>
+
+            <div class="onb-progress">
+              <span>三步开始第一次旁听</span>
+              <span class="mono" id="obProgressTxt">0 / 2 已完成</span>
             </div>
-            <div class="scope-ch ch-b" id="chRowMic">
-              <span class="bar-mark"></span>
-              <span class="ch-code">CH-B</span>
-              <span class="ch-name" id="lblMicChannel">我的麦克风</span>
-              <span class="ch-val" id="valMic">0% · -∞ dB</span>
-            </div>
-          </div>
-          <div class="scope-timer-wrap">
-            <button class="scope-dock-btn" id="btnDockScope" type="button" onclick="dockScope(true, true)" title="将声纹收入顶部灵动岛，腾出更多阅读空间" hidden>
-              <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
-              <span id="dockScopeLbl">收入顶栏</span>
+            <div class="onb-progress-track"><div class="onb-progress-fill" id="obProgressFill"></div></div>
+
+            <ol class="onb-steps">
+              <li class="onb-step is-current" id="obStep1">
+                <span class="onb-num" id="obNum1">01</span>
+                <div>
+                  <div class="onb-step-title">选择项目代码目录</div>
+                  <div class="onb-step-hint">会上一提到接口、字段或方案，听析就去这里对照。全程严格只读，绝不改代码。</div>
+                  <div class="onb-done-line">
+                    已选择 <span class="mono" id="obRepoPath">未选择</span>
+                    <span id="obRepoMeta"></span>
+                    <button class="onb-redo" type="button" onclick="browseWorkspace()">更换</button>
+                  </div>
+                  <div class="onb-step-acts">
+                    <button class="btn-primary" type="button" id="btnObPickRepo" onclick="browseWorkspace()"><svg class="ico"><use href="#i-folder"/></svg>选择文件夹</button>
+                    <button class="btn-quiet" type="button" onclick="openSettingsModal('ws')">粘贴路径</button>
+                    <span class="onb-lock-note">其他关联仓库以后再加也行</span>
+                  </div>
+                </div>
+              </li>
+
+              <li class="onb-step is-next" id="obStep2">
+                <span class="onb-num" id="obNum2">02</span>
+                <div>
+                  <div class="onb-step-title">连接你的 AI 助手</div>
+                  <div class="onb-step-hint">用来听懂会议、核对代码。可以直接用你电脑上已装的 AI 工具，也可以填一个 API Key。</div>
+                  <div class="onb-done-line">
+                    已就绪 <span class="mono" id="obAiName">AI 助手</span>
+                    <button class="onb-redo" type="button" onclick="openAgentModal()">更换</button>
+                  </div>
+                  <div class="onb-step-acts">
+                    <button class="btn-primary" type="button" id="btnObScanAi" onclick="openAgentModal('cli')">一键扫描本机 AI 工具</button>
+                    <button class="btn-quiet" type="button" id="btnObApiKey" onclick="openAgentModal('api')">改为填写 API Key</button>
+                  </div>
+                </div>
+              </li>
+
+              <li class="onb-step is-next is-final" id="obStep3">
+                <span class="onb-num" id="obNum3">03</span>
+                <div>
+                  <div class="onb-step-title">开始实时旁听</div>
+                  <div class="onb-step-hint">打开你的飞书 / 腾讯会议后点开始，听析在本机同时听对方声音和你的麦克风。</div>
+                  <div class="onb-step-acts">
+                    <button class="btn-primary btn-launch" type="button" id="btnObLaunch" disabled onclick="startMeetingFromPrep()">
+                      开始实时旁听 <span class="kbd" id="obHotkeyKbd">Ctrl+Alt+L</span>
+                    </button>
+                    <span class="onb-lock-note" id="obLaunchNote">完成上两步即可开会</span>
+                  </div>
+                  <div class="onb-identity">
+                    <span>会上大家称呼你</span>
+                    <strong id="obMeName">我（未设置）</strong>
+                    <span>，用来自动分出「归我」的需求</span>
+                    <button class="text-link" type="button" onclick="openSettingsModal('profile')">修改</button>
+                  </div>
+                </div>
+              </li>
+            </ol>
+
+            <button class="onb-escape" type="button" id="btnObTryDemo" onclick="enterOfflineTrial()">
+              <span class="onb-escape-k">或者</span>
+              <span class="onb-escape-v">现在没在开会？点此直接进入工作台试跑一句话，体验实时抓代码冲突 <span class="arw">→</span></span>
             </button>
-            <span class="scope-mode-tag">PEAK-HOLD</span>
-            <span class="scope-timer" id="scopeTimer">00:00:00.0</span>
           </div>
-        </div>
+        </section>
 
-        <div class="scope-canvas-wrap" aria-hidden="true">
-          <canvas id="vpCanvas"></canvas>
-          <div class="scope-idle" id="vpIdle"><span>未在收听 · 点击「开始收听」显示双路声纹</span></div>
-        </div>
+        <!-- ── VIEW 1B: Returning-User Launchpad (Action First, Health Bar Collapsed) ── -->
+        <section class="ready-view" id="viewReady" hidden aria-label="会前就绪起飞台">
+          <div class="launch-canvas">
+            <h2 class="launch-title"><span class="mono" id="readyWsTitle">工作区</span> 已就绪，随时开始旁听</h2>
+            <p class="launch-sub">
+              <span>以</span><strong id="launchMeName">我</strong><span>的身份旁听</span>
+              <span class="meta-dot">·</span>
+              <button class="text-link" type="button" onclick="openSettingsModal('profile')">修改身份</button>
+            </p>
 
-        <div class="scope-bot">
-          <span class="scope-asr-msg" id="asrStatusText" data-state="idle">16 kHz · 就绪（开始收听时自动加载本地模型）</span>
-          <span class="scope-privacy" id="scopePrivacy">本地离线 · 零上传</span>
-        </div>
-        <div class="scope-progress" id="scopeProgressWrap" hidden><div id="scopeProgressBar"></div></div>
-      </div>
-
-      <!-- Module 3: Machined Spec Patch Pod -->
-      <div class="pod patch-pod">
-        <div class="patch-grid">
-          <button class="patch-cell" type="button" onclick="openSettingsModal('ws')" title="切换或浏览本地项目工作区">
-            <span class="pc-top"><span class="pc-k">工作区</span><span class="pc-act">切换<svg class="i"><use href="#i-chevr"/></svg></span></span>
-            <span class="pc-val"><span class="is-empty" id="patchWs">未选择</span></span>
-          </button>
-          <button class="patch-cell" type="button" onclick="openAgentModal()" title="一键直连本地 AI CLI / API 或手动复制提示词">
-            <span class="pc-top"><span class="pc-k">AI 助手</span><span class="pc-act"><span id="agentActText">接入</span><svg class="i"><use href="#i-chevr"/></svg></span></span>
-            <span class="pc-val"><span class="ag-dot waiting" id="agentDot"></span><span id="agentName">尚未接入</span></span>
-          </button>
-          <button class="patch-cell" type="button" onclick="openSettingsModal('audio')" title="配置语音识别引擎与本地模型">
-            <span class="pc-top"><span class="pc-k">识别引擎</span><span class="pc-act">设置<svg class="i"><use href="#i-chevr"/></svg></span></span>
-            <span class="pc-val"><span id="patchAsr">SenseVoice</span></span>
-          </button>
-          <button class="patch-cell" type="button" onclick="openSettingsModal('audio')" title="选择系统扬声器内录与麦克风设备">
-            <span class="pc-top"><span class="pc-k">声源设备</span><span class="pc-act">切换<svg class="i"><use href="#i-chevr"/></svg></span></span>
-            <span class="pc-val"><span id="patchDev">系统默认</span></span>
-          </button>
-        </div>
-        <div class="patch-foot">
-          <button class="btn btn-ghost-blue grow" type="button" onclick="triggerAnalysis()"><svg class="i"><use href="#i-bolt"/></svg>立即分析</button>
-          <button class="btn" id="btnRefreshDev" type="button" onclick="refreshDevices()" title="切换耳机或外放后刷新设备"><svg class="i"><use href="#i-refresh"/></svg>刷新</button>
-          <button class="btn" type="button" onclick="openSessionEndModal('manual')" title="主动归档、直接删除当前会议，或管理历史归档"><svg class="i"><use href="#i-archive"/></svg>归档/新会</button>
-        </div>
-      </div>
-    </section>
-    </div>
-
-    <!-- ───────── 2b. Compact Side Mode Mini Island & Tabs ───────── -->
-    <div class="compact-strip" id="compactStrip" aria-label="伴随模式快捷控制">
-      <div class="cs-left">
-        <span class="cs-dot" aria-hidden="true"></span>
-        <span class="cs-timer" id="compactTimer">00:00</span>
-        <span class="cs-ag" id="compactAgentText">待命</span>
-      </div>
-      <div class="cs-actions">
-        <button class="cs-btn is-primary" id="btnCompactListen" type="button" onclick="toggleAudio()">开始</button>
-        <button class="cs-btn" type="button" onclick="triggerAnalysis()" title="立即分析当前会议" aria-label="立即分析"><svg class="i"><use href="#i-bolt"/></svg></button>
-      </div>
-    </div>
-    <nav class="compact-tabs" id="compactTabs" role="tablist" aria-label="伴随模式面板切换">
-      <button class="ctab-btn" type="button" role="tab" data-ctab="questions" aria-selected="true">追问<span class="ctab-cnt" id="ctCntQ">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
-      <button class="ctab-btn" type="button" role="tab" data-ctab="conflicts" aria-selected="false">冲突<span class="ctab-cnt" id="ctCntC">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
-      <button class="ctab-btn" type="button" role="tab" data-ctab="reqs" aria-selected="false">需求<span class="ctab-cnt" id="ctCntR">0</span></button>
-      <button class="ctab-btn" type="button" role="tab" data-ctab="transcript" aria-selected="false">语音<span class="ctab-cnt" id="ctCntT">0</span></button>
-    </nav>
-
-    <!-- ───────── 3. Lower 3-Column Parallel Floating Modules ───────── -->
-    <main class="columns" id="mainWorkspace" data-ctab="questions" tabindex="-1">
-      <!-- Module 01: Live Transcript -->
-      <section class="mod" id="modTranscript" data-cpanel="transcript" aria-labelledby="hTx">
-        <div class="mod-head">
-          <div class="mod-title">
-            <h2 id="hTx">实时语音流</h2>
-            <button class="help-dot" type="button" data-help="transcript" aria-label="查看「实时语音流」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
-          </div>
-          <span class="pill round neutral mono" id="txCount">00 条</span>
-        </div>
-
-        <div class="tx-scroll" id="transcriptList" aria-live="polite" aria-relevant="additions"></div>
-        <button class="jump-pill" id="jumpBtn" type="button" onclick="scrollTranscriptToEnd()"><span id="jumpText">↓ 新发言</span></button>
-
-        <div class="composer-wrap">
-          <div class="composer-pill">
-            <label class="sr-only" for="manualSpeaker">发言人</label>
-            <select id="manualSpeaker" class="sr-only" tabindex="-1" aria-hidden="true">
-              <option value="对方发言">对方发言</option>
-              <option value="我" id="optManualMe">我</option>
-              <option value="手动补充">手动补充</option>
-            </select>
-            <div class="role-picker" id="rolePicker">
-              <button class="rp-trigger" id="rolePickerBtn" type="button" data-role="other" aria-haspopup="listbox" aria-expanded="false" aria-controls="roleMenu" title="切换发送角色与气泡方向">
-                <span class="rp-av t-other" id="rpTrigAv" aria-hidden="true">对</span>
-                <span class="rp-lbl-clip"><span class="rp-lbl" id="rpTrigLbl">对方发言</span></span>
-                <svg class="i rp-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+            <div class="launch-acts">
+              <button class="btn-primary btn-launch" type="button" id="btnStartMeeting" onclick="startMeetingFromPrep()">
+                开始实时收听 <span class="kbd" id="readyHotkeyKbd">Ctrl+Alt+L</span>
               </button>
-              <div class="rp-menu" id="roleMenu" role="listbox" aria-label="选择发言角色" aria-hidden="true">
-                <div class="rp-hl" id="rpHl" aria-hidden="true"></div>
-                <button class="rp-opt" type="button" role="option" data-val="对方发言" data-role="other" aria-selected="true" tabindex="-1">
-                  <span class="rp-av rp-opt-av t-other" aria-hidden="true">对</span>
-                  <span class="rp-opt-body">
-                    <span class="rp-opt-name">对方发言</span>
-                    <span class="rp-opt-sub">左侧灰气泡 · 模拟对方</span>
-                  </span>
-                  <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
-                </button>
-                <button class="rp-opt" type="button" role="option" data-val="我" data-role="me" aria-selected="false" tabindex="-1">
-                  <span class="rp-av rp-opt-av t-me" id="rpOptMeAv" aria-hidden="true">我</span>
-                  <span class="rp-opt-body">
-                    <span class="rp-opt-name" id="rpOptMeName">我</span>
-                    <span class="rp-opt-sub">右侧蓝气泡 · 我方发言</span>
-                  </span>
-                  <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
-                </button>
-                <button class="rp-opt" type="button" role="option" data-val="手动补充" data-role="note" aria-selected="false" tabindex="-1">
-                  <span class="rp-av rp-opt-av t-note" aria-hidden="true">补</span>
-                  <span class="rp-opt-body">
-                    <span class="rp-opt-name">手动补充</span>
-                    <span class="rp-opt-sub">居中提示条 · 会议纪要</span>
-                  </span>
-                  <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
-                </button>
+              <button class="btn-quiet" type="button" id="btnLaunchSimToggle" aria-expanded="false" aria-controls="launchSim" onclick="toggleLaunchSim()">用一句话离线试跑</button>
+            </div>
+            <div class="launch-sim" id="launchSim" hidden>
+              <input id="readySimInput" type="text" placeholder="输入一句评审原话，如：订单明细直接物理删了就行吧？" onkeydown="if(event.key==='Enter') sendReadySim()" />
+              <button class="btn-quiet" type="button" id="btnReadySimSend" onclick="sendReadySim()">试跑 →</button>
+            </div>
+
+            <div class="health-bar">
+              <div class="health-items">
+                <span class="dot-ok" id="healthDot"></span>
+                <span class="mono" id="healthWsName">未选择</span><span id="healthLinkedTxt"></span>
+                <span class="meta-dot">·</span><span id="healthAudioTxt">双路音频就绪</span>
+                <span class="meta-dot">·</span><span id="healthAiTxt">AI 已就绪</span>
+              </div>
+              <button class="health-toggle" type="button" id="btnHealthToggle" aria-expanded="false" aria-controls="healthDetail" onclick="toggleHealthDetail()">
+                <span id="healthToggleLbl">展开检查音频与环境</span><svg class="ico"><use href="#i-chevr"/></svg>
+              </button>
+            </div>
+
+            <div class="health-detail" id="healthDetail" hidden>
+              <div class="ready-rows">
+                <div class="ready-row">
+                  <div class="ready-k">代码工作区</div>
+                  <div class="ready-v">
+                    <div class="ready-v-main">
+                      <span class="mono" id="readyDetailWsName">未选择</span>
+                      <span class="ready-v-note" id="readyDetailWsFiles">主仓</span>
+                    </div>
+                    <div class="ready-v-sub" id="readyDetailLinked">暂未添加关联只读仓</div>
+                  </div>
+                  <button class="btn-quiet" type="button" onclick="openSettingsModal('ws')">管理仓库</button>
+                </div>
+
+                <div class="ready-row">
+                  <div class="ready-k">我的会议身份</div>
+                  <div class="ready-v">
+                    <div class="ready-v-main">
+                      <span class="me-av" id="readyMeAv">我</span>
+                      <span id="readyMeTitle">未设置身份</span>
+                    </div>
+                    <div class="ready-v-sub" id="readyMeSub">设置姓名与别名后，麦克风发言自动标为本人，需求自动分拣归我/他人</div>
+                  </div>
+                  <button class="btn-quiet" type="button" onclick="openSettingsModal('profile')">修改身份</button>
+                </div>
+
+                <div class="ready-row">
+                  <div class="ready-k">音频双路采集</div>
+                  <div class="ready-v" style="gap:9px">
+                    <div class="audio-line">
+                      <span class="audio-line-lbl"><span class="audit-dot is-a"></span><span id="readyLoopName">CH-A 对方 · 系统默认</span></span>
+                      <div class="meter-track"><div class="meter-fill is-a" id="readyLoopBar" style="width:0%"></div></div>
+                      <span class="mono audio-line-pct" id="readyLoopLbl">0%</span>
+                    </div>
+                    <div class="audio-line">
+                      <span class="audio-line-lbl"><span class="audit-dot"></span><span id="readyMicHead">CH-B 我的麦克风 · 系统默认</span></span>
+                      <div class="meter-track"><div class="meter-fill" id="readyMicBar" style="width:0%"></div></div>
+                      <span class="mono audio-line-pct" id="readyMicLbl">0%</span>
+                    </div>
+                  </div>
+                  <button class="btn-quiet" type="button" onclick="openSettingsModal('audio')">调整设备</button>
+                </div>
+
+                <div class="ready-row">
+                  <div class="ready-k">本地识别与核验</div>
+                  <div class="ready-v">
+                    <div class="ready-v-main" id="readyEngineMain">SenseVoice 离线识别 · AI 已就绪</div>
+                    <div class="ready-v-sub" id="readyEngineSub">跨会议历史账本与本地只读 MCP 已就绪</div>
+                  </div>
+                  <button class="btn-quiet" type="button" onclick="openMcpSettings()">配置 MCP</button>
+                </div>
               </div>
             </div>
-            <label class="sr-only" for="manualText">补充或模拟发言</label>
-            <input id="manualText" type="text" placeholder="模拟对方发言（左侧灰气泡）· Enter" onkeydown="if(event.key==='Enter') sendManual()" />
-            <button class="send-up" id="btnSendManual" type="button" onclick="sendManual()" aria-label="发送"><svg class="i"><use href="#i-up"/></svg></button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Module 02: Open Questions (Primary Focus) -->
-      <section class="mod" id="modQuestions" data-cpanel="questions" aria-labelledby="hQ">
-        <div class="mod-head">
-          <div class="mod-title">
-            <h2 id="hQ">待确认追问</h2>
-            <button class="help-dot" type="button" data-help="questions" aria-label="查看「待确认追问」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
-          </div>
-          <span class="sync-tag" id="summaryTime"></span>
-        </div>
-
-        <div class="kpi-band">
-          <div class="kpi-left">
-            <div class="kpi-num-wrap"><span class="kpi-num is-zero" id="cntQuestions">00</span></div>
-            <div class="kpi-meta">
-              <strong>待向对方追问确认</strong>
-              <span id="qSubline">讨论开始后结合代码实时生成</span>
-            </div>
-          </div>
-          <div class="kpi-pills" id="qPrioPills">
-            <span class="pill round orange">P0 · 0</span>
-            <span class="pill round azure-bd">P1 · 0</span>
-            <span class="pill round neutral">已清 · 0</span>
-          </div>
-        </div>
-
-        <div class="summary-outer">
-          <div class="summary-well" id="summaryStrip">
-            <span class="pill dark">摘要</span>
-            <p id="summaryText">等待选择工作区并接入 AI 助手…</p>
-          </div>
-        </div>
-
-        <div class="q-scroll" id="questionsList"></div>
-      </section>
-
-      <!-- Column 03: Two Separated Floating Modules -->
-      <div class="col-right">
-        <!-- Module 03: Code Conflicts -->
-        <section class="mod mod-conflict is-empty" id="modConflict" data-cpanel="conflicts" aria-labelledby="hC">
-          <div class="mod-head">
-            <div class="mod-title">
-              <h2 id="hC">代码冲突</h2>
-              <span class="c-zero-inline" id="conflictZeroHint">无冲突风险</span>
-              <button class="help-dot" type="button" data-help="conflicts" aria-label="查看「代码冲突」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
-            </div>
-            <div class="mod-head-r">
-              <button class="conflict-toggle" id="btnConflictExpand" type="button" aria-expanded="false" aria-controls="conflictsList" onclick="toggleConflictExpand()" hidden>
-                <span id="conflictExpandLabel">展开</span>
-                <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
-              </button>
-              <span class="pill round neutral mono" id="cntConflicts">00 预警</span>
-            </div>
-          </div>
-          <div class="c-wrap">
-            <div class="c-scroll" id="conflictsList"></div>
-            <div class="c-fade" id="conflictFade">
-              <button class="c-more-btn" id="conflictMoreBtn" type="button" onclick="toggleConflictExpand()">展开全部 ↓</button>
-            </div>
           </div>
         </section>
 
-        <!-- Module 04: Confirmed Requirements -->
-        <section class="mod mod-reqs" id="modReqs" data-cpanel="reqs" aria-labelledby="hR">
-          <div class="mod-head">
-            <div class="mod-title">
-              <h2 id="hR">已明确需求</h2>
-              <button class="help-dot" type="button" data-help="requirements" aria-label="查看「已明确需求」使用说明" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPop">?</button>
+        <!-- ── VIEW 2 (r5 Plan A): Live Workbench · 46px Compact Head + 55/45 Independent-Scroll Split + Floating Capsule ── -->
+        <main class="live-view" id="viewLive" data-ctab="conflicts" hidden tabindex="-1" aria-label="会中工作台">
+          <!-- Compact <480px Companion Top Strip & Underline Tabs -->
+          <div class="compact-strip" id="compactStrip" aria-label="伴随模式快捷控制">
+            <div class="cs-left">
+              <span class="cs-dot" aria-hidden="true"></span>
+              <span class="cs-timer mono" id="compactTimer">00:00</span>
+              <span class="cs-ag" id="compactAgentText">待命</span>
             </div>
-            <span class="pill round green mono" id="cntReqs">00 已定</span>
-          </div>
-
-          <div class="seg-outer">
-            <div class="seg" id="reqSeg" role="group" aria-label="按负责人筛选">
-              <div class="seg-thumb" aria-hidden="true"></div>
-              <button type="button" data-filter="all" aria-pressed="true">全部<span class="sc" id="fCntAll">0</span></button>
-              <button type="button" data-filter="me" aria-pressed="false">归我<span class="sc" id="fCntMe">0</span></button>
-              <button type="button" data-filter="other" aria-pressed="false">他人<span class="sc" id="fCntOther">0</span></button>
-              <button type="button" data-filter="unassigned" aria-pressed="false">待领<span class="sc" id="fCntUn">0</span></button>
+            <div class="cs-actions">
+              <button class="cs-btn" type="button" onclick="triggerAnalysis()" title="立即分析当前会议" aria-label="立即分析"><svg class="i"><use href="#i-bolt"/></svg></button>
+              <button class="cs-btn is-primary" id="btnCompactListen" type="button" onclick="toggleAudio()">开始</button>
             </div>
           </div>
+          <nav class="u-tabs compact-tabs" id="compactTabs" role="tablist" aria-label="伴随模式面板切换">
+            <button class="ctab-btn" type="button" role="tab" data-ctab="conflicts" aria-selected="true"><span class="dot-conflict" id="cmpConflictDot" hidden></span>冲突<span class="cnt" id="ctCntC">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
+            <button class="ctab-btn" type="button" role="tab" data-ctab="questions" aria-selected="false">追问<span class="cnt" id="ctCntQ">0</span><span class="ctab-dot" aria-hidden="true"></span></button>
+            <button class="ctab-btn" type="button" role="tab" data-ctab="reqs" aria-selected="false">需求<span class="cnt" id="ctCntR">0</span></button>
+            <button class="ctab-btn" type="button" role="tab" data-ctab="transcript" aria-selected="false">语音<span class="cnt" id="ctCntT">0</span></button>
+          </nav>
 
-          <div class="r-scroll" id="reqsList"></div>
+          <!-- Single-Line Compact 46px Meeting Header -->
+          <header class="live-head" id="liveHead">
+            <div class="live-head-inner">
+              <div class="live-head-l">
+                <h2 class="live-title" id="liveTitle">实时听析工作台</h2>
+                <span class="live-status">
+                  <span class="live-status-dot" aria-hidden="true"></span>
+                  <span class="mono" id="liveWsMono">未选择工作区</span>
+                  <span class="meta-dot">·</span>
+                  <span class="mono" id="liveSyncTime">待同步</span>
+                </span>
+                <button class="summary-toggle" type="button" id="btnSummaryToggle" aria-expanded="false" aria-controls="liveSummary" onclick="toggleLiveSummary()">
+                  <span>背景摘要</span><svg class="ico"><use href="#i-chevr"/></svg>
+                </button>
+              </div>
+              <nav class="live-counts" aria-label="分区快速跳转">
+                <button class="jump-link" type="button" id="jumpBtnC" data-jump="#secConflicts">
+                  <span class="dot-ok" id="jumpConflictDot"></span>
+                  <span>冲突</span><span class="cnt" id="jumpCntC">0</span>
+                </button>
+                <span class="meta-dot" aria-hidden="true">·</span>
+                <button class="jump-link" type="button" data-jump="#secQuestions">
+                  <span>追问</span><span class="cnt" id="jumpCntQ">0</span>
+                </button>
+                <span class="meta-dot" aria-hidden="true">·</span>
+                <button class="jump-link" type="button" data-jump="#secReqs">
+                  <span>需求</span><span class="cnt" id="jumpCntR">0</span>
+                </button>
+                <span class="meta-dot" aria-hidden="true">·</span>
+                <button class="jump-link" type="button" data-jump="#secRejected">
+                  <span>否决</span><span class="cnt" id="jumpCntD">0</span>
+                </button>
+              </nav>
+            </div>
+          </header>
+          <div class="live-summary" id="liveSummary" hidden>
+            <p class="live-summary-inner" id="summaryText">等待选择工作区并接入 AI 助手…</p>
+          </div>
 
-          <div class="rej-box" id="rejSection">
-            <button class="rej-toggle" id="btnRejToggle" type="button" aria-expanded="false" aria-controls="rejectedList" onclick="toggleRejectedSection()">
-              <span class="rej-toggle-l">
-                <span>已否决方案</span>
-                <span class="pill round neutral mono" id="cntRejected">0</span>
-              </span>
-              <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
+          <!-- 55 / 45 Independent-Scroll Split (Zero Column Sub-Headers · Single 1px Hairline Divider) -->
+          <div class="live-split" id="liveSplit">
+            <div class="live-col live-col-left" id="liveColLeft" aria-label="代码冲突与待确认追问">
+              <!-- 1. Code & History Conflicts -->
+              <section class="doc-sec is-zero" id="secConflicts" data-cpanel="conflicts" aria-labelledby="hC">
+                <div class="sec-head">
+                  <div class="sec-head-l">
+                    <h3 class="sec-title" id="hC">代码与历史冲突</h3>
+                    <span class="sec-meta" id="liveConflictMeta">无风险</span>
+                  </div>
+                </div>
+                <div class="row-list" id="conflictsList"></div>
+              </section>
+
+              <!-- 2. Open Questions -->
+              <section class="doc-sec" id="secQuestions" data-cpanel="questions" aria-labelledby="hQ">
+                <div class="sec-head">
+                  <div class="sec-head-l">
+                    <h3 class="sec-title" id="hQ">待确认追问</h3>
+                    <span class="sec-meta" id="liveQMeta">0 待清</span>
+                  </div>
+                </div>
+                <div class="row-list" id="questionsList"></div>
+              </section>
+            </div>
+
+            <div class="live-col live-col-right" id="liveColRight" aria-label="已明确需求与已否决方案">
+              <!-- 3. Confirmed Requirements -->
+              <section class="doc-sec" id="secReqs" data-cpanel="reqs" aria-labelledby="hR">
+                <div class="sec-head">
+                  <div class="sec-head-l">
+                    <h3 class="sec-title" id="hR">已明确需求</h3>
+                    <span class="sec-meta" id="liveReqMeta">0 项</span>
+                  </div>
+                  <div class="u-tabs" id="reqSeg" role="group" aria-label="按负责人筛选">
+                    <button type="button" data-filter="all" aria-pressed="true">全部 <span class="cnt" id="fCntAll">0</span></button>
+                    <button type="button" data-filter="me" aria-pressed="false">归我 <span class="cnt" id="fCntMe">0</span></button>
+                    <button type="button" data-filter="other" aria-pressed="false">他人 <span class="cnt" id="fCntOther">0</span></button>
+                    <button type="button" data-filter="unassigned" aria-pressed="false">待领 <span class="cnt" id="fCntUn">0</span></button>
+                  </div>
+                </div>
+                <div class="row-list" id="reqsList"></div>
+              </section>
+
+              <!-- 4. Rejected Proposals (Default Collapsed) -->
+              <section class="doc-sec" id="secRejected" data-cpanel="reqs" aria-label="已否决方案">
+                <button class="rej-trigger" type="button" id="btnRejToggle" aria-expanded="false" aria-controls="rejectedList" onclick="toggleRejectedSection()">
+                  <svg class="ico"><use href="#i-chevr"/></svg>
+                  <span>已否决方案（<span id="cntRejected">0</span>）</span>
+                  <span class="rej-trigger-hint">· 仅作防重参考，点击展开</span>
+                </button>
+                <div id="rejectedList" hidden></div>
+              </section>
+            </div>
+          </div>
+
+          <!-- Adaptive Bottom-Right / Bottom-Left Floating Recording Capsule -->
+          <div class="live-capsule is-stopped" id="liveCapsule" role="region" aria-label="实时收听悬浮条">
+            <span class="cap-dot" id="capDot"></span>
+            <span class="cap-timer mono" id="capTimer">00:00</span>
+            <button class="cap-wave" id="btnCapMicToggle" type="button" onclick="toggleCapMic()" title="点击静音或恢复我的麦克风采集" aria-label="切换麦克风静音">
+              <i></i><i></i><i></i>
             </button>
-            <div class="rej-list" id="rejectedList" hidden></div>
+            <span class="cap-sep" aria-hidden="true"></span>
+            <button class="cap-tx" id="btnCapTx" type="button" onclick="openEvidenceDrawer('transcript')" title="展开右侧实时转写与模拟发言">转写</button>
+            <button class="cap-icon" id="btnCapAnalyze" type="button" onclick="triggerAnalysis()" title="立即让 AI 分析最新发言" aria-label="立即分析"><svg class="i"><use href="#i-bolt"/></svg></button>
+            <button class="cap-stop is-resume" id="btnCapStop" type="button" onclick="toggleAudio()"><span class="stop-sq" id="capStopSq" hidden></span><span id="capStopLbl">开始收听</span></button>
           </div>
+        </main>
 
-          <div class="mod-foot">
-            <button class="btn" type="button" onclick="openPrdDrawer()"><svg class="i"><use href="#i-doc"/></svg>预览 PRD</button>
-            <button class="btn btn-dark grow" type="button" onclick="exportPrd()"><svg class="i"><use href="#i-ar"/></svg>导出 PRD 到 docs/</button>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- ───────── 4. Post-Meeting Interactive PRD Review Workbench (v1.2) ───────── -->
+    <!-- ───────── 4. Post-Meeting Interactive PRD Review Workbench (v1.4 Craft Hairline + Live PRD) ───────── -->
     <section class="review-wb" id="reviewWorkbench" hidden aria-label="会后交互式 PRD 审定台">
-      <div class="rw-bar">
-        <div class="rw-bar-l">
-          <button class="btn btn-sm" type="button" onclick="exitReviewMode()"><svg class="i"><use href="#i-ar" style="transform:rotate(180deg);transform-origin:center"/></svg>返回实时听析</button>
-          <h2 class="rw-title">会后 PRD 审定台</h2>
-          <div class="rw-stats" id="rwStats"></div>
-        </div>
-        <div class="rw-bar-r">
-          <div class="seg" id="rwFilterSeg" role="tablist" aria-label="审定台模块筛选">
-            <div class="seg-thumb" aria-hidden="true"></div>
-            <button type="button" data-rwtab="all" aria-pressed="true">全部</button>
-            <button type="button" data-rwtab="questions" aria-pressed="false">追问</button>
-            <button type="button" data-rwtab="reqs" aria-pressed="false">需求</button>
-            <button type="button" data-rwtab="conflicts" aria-pressed="false">冲突</button>
-            <button type="button" data-rwtab="rejected" aria-pressed="false">否决</button>
-          </div>
-          <button class="btn btn-sm" type="button" onclick="openSessionEndModal('manual')"><svg class="i"><use href="#i-archive"/></svg>归档/新会</button>
-        </div>
-      </div>
-
       <div class="rw-grid">
         <div class="rw-left">
-          <div class="rw-summary-card" id="rwSummaryCard">
-            <div class="rw-sec-head">
-              <span class="rw-sec-title">会议背景与结论摘要</span>
-              <button class="btn btn-sm" type="button" id="btnRwEditSummary" onclick="startEditReviewSummary()"><svg class="i"><use href="#i-edit"/></svg>编辑摘要</button>
+          <div class="rw-left-head">
+            <div>
+              <h2 class="rw-title">会后审定清单</h2>
+              <p class="rw-sub">编辑即升格实墨锁定，点路径或原话浮层核对证据，修改实时同步右侧 PRD。</p>
+            </div>
+            <div class="rw-head-r">
+              <div class="u-tabs" id="rwFilterSeg" role="tablist" aria-label="审定台模块筛选">
+                <button type="button" role="tab" data-rwtab="all" aria-pressed="true" aria-selected="true">全部</button>
+                <button type="button" role="tab" data-rwtab="conflicts" aria-pressed="false" aria-selected="false">冲突</button>
+                <button type="button" role="tab" data-rwtab="reqs" aria-pressed="false" aria-selected="false">需求</button>
+                <button type="button" role="tab" data-rwtab="questions" aria-pressed="false" aria-selected="false">追问</button>
+                <button type="button" role="tab" data-rwtab="rejected" aria-pressed="false" aria-selected="false">否决</button>
+              </div>
+              <button class="btn-quiet" type="button" onclick="openSessionEndModal('manual')" title="归档当前会议或查看历史归档"><svg class="i"><use href="#i-archive"/></svg>归档</button>
+            </div>
+          </div>
+
+          <!-- Closing Progress Bar -->
+          <div class="rw-progress" id="rwProgress">
+            <div class="rw-progress-line">
+              <span class="rw-progress-main" id="rwProgMain">待审定统计</span>
+              <span class="rw-progress-sub" id="rwProgSub"></span>
+            </div>
+            <div class="rw-progress-track"><div class="rw-progress-fill" id="rwProgFill" style="width:0%"></div></div>
+          </div>
+
+          <!-- Hairline Meeting Summary Block -->
+          <div class="rw-summary-block" id="rwSummaryCard">
+            <div class="rw-sum-head">
+              <span class="sec-title">会议背景与结论摘要</span>
+              <button class="btn-quiet" type="button" id="btnRwEditSummary" onclick="startEditReviewSummary()"><svg class="i"><use href="#i-edit"/></svg>编辑摘要</button>
             </div>
             <p class="rw-summary-text" id="rwSummaryText"></p>
             <div class="rw-summary-editor" id="rwSummaryEditor" hidden>
               <textarea id="rwSummaryInput" rows="3"></textarea>
               <div class="rw-inline-actions">
-                <button class="btn btn-sm btn-dark" type="button" onclick="saveReviewSummary()">保存摘要</button>
-                <button class="btn btn-sm" type="button" onclick="cancelEditReviewSummary()">取消</button>
+                <button class="btn-quiet" type="button" onclick="cancelEditReviewSummary()">取消</button>
+                <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" onclick="saveReviewSummary()">保存摘要</button>
               </div>
             </div>
           </div>
@@ -495,26 +550,135 @@
         </div>
 
         <aside class="rw-right" aria-label="实时 PRD 草稿预览">
-          <div class="rw-prd-head">
-            <div class="rw-prd-hl">
-              <h3>实时 PRD 草稿</h3>
-              <div class="seg" id="rwPrdSeg" role="group" aria-label="审定台 PRD 视图">
-                <div class="seg-thumb" aria-hidden="true"></div>
-                <button type="button" data-rw-prd-view="preview" aria-pressed="true">预览</button>
-                <button type="button" data-rw-prd-view="source" aria-pressed="false">Markdown</button>
+          <div class="rw-prd-bar">
+            <div class="rw-prd-bar-l">
+              <div class="u-tabs" id="rwPrdSeg" role="tablist" aria-label="审定台 PRD 视图">
+                <button type="button" role="tab" data-rw-prd-view="preview" aria-pressed="true" aria-selected="true">PRD 预览</button>
+                <button type="button" role="tab" data-rw-prd-view="source" aria-pressed="false" aria-selected="false">Markdown</button>
               </div>
+              <span class="prd-sync-note" id="prdSyncNote"><span class="dot-ok"></span><span id="prdSyncTxt">已同步</span></span>
             </div>
             <div class="rw-prd-hr">
-              <button class="btn btn-sm btn-ghost-blue" type="button" onclick="copyAiDevContext()" title="整理为结构化 Prompt（含工作区、关联仓、已定需求、冲突与已否决避坑清单），适合粘贴给网页版 AI 或无 MCP 客户端"><svg class="i"><use href="#i-bolt"/></svg>复制为 AI 研发上下文</button>
-              <button class="btn btn-sm" type="button" onclick="copyPrd()"><svg class="i"><use href="#i-copy"/></svg>复制全文</button>
-              <button class="btn btn-sm btn-dark" type="button" onclick="exportPrd()"><svg class="i"><use href="#i-dl"/></svg>导出到 docs/</button>
+              <button class="btn-quiet" type="button" onclick="copyAiDevContext()" title="整理为结构化 Prompt（含工作区、关联仓、已定需求、冲突与已否决避坑清单）">复制 AI 上下文</button>
+              <button class="btn-quiet" type="button" onclick="copyPrd()" title="复制完整 PRD Markdown">复制全文</button>
+              <button class="btn-primary rw-export-btn" id="btnRwExportPrd" type="button" onclick="exportPrd()"><svg class="i"><use href="#i-dl"/></svg>导出 PRD</button>
             </div>
           </div>
           <div class="rw-prd-body" id="rwPrdBody"></div>
         </aside>
       </div>
     </section>
-  </div>
+      </div> <!-- /stage-host -->
+
+      <!-- ── Unified 3-Tab Right Evidence Drawer (Takeover Right Column in Wide Live / Overlay in Medium & Review) ── -->
+      <aside class="evidence-drawer" id="evidenceDrawer" data-drawer-mode="overlay" aria-label="按需证据抽屉" aria-hidden="true">
+        <div class="drawer-handle" id="drawerHandle" role="separator" aria-orientation="vertical" aria-label="拖拽调整证据抽屉宽度" tabindex="0"></div>
+        <div class="ev-head">
+          <div class="u-tabs" id="evidenceTabs" role="tablist" aria-label="证据类型切换">
+            <button type="button" role="tab" class="dtab" data-etab="transcript" aria-selected="true">实时转写</button>
+            <button type="button" role="tab" class="dtab" data-etab="code" aria-selected="false">源码预览</button>
+            <button type="button" role="tab" class="dtab" data-etab="history" aria-selected="false">历史溯源</button>
+          </div>
+          <div class="ev-head-r">
+            <span class="drawer-mode-txt" id="drawerModeTxt"></span>
+            <button class="btn-quiet drawer-back" type="button" id="btnDrawerBack" onclick="closeEvidenceDrawer()" title="关闭证据，回到会议共识 (Esc)">← 返回共识</button>
+            <button class="ghost-icon" type="button" id="btnCloseDrawer" onclick="closeEvidenceDrawer()" aria-label="关闭证据抽屉" title="关闭 (Esc)">
+              <svg class="i"><use href="#i-x"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Live Transcript + Role Picker Composer -->
+        <div class="drawer-pane" id="epane-transcript" role="tabpanel">
+          <div class="tx-scroll" id="transcriptList" aria-live="polite" aria-relevant="additions"></div>
+          <button class="jump-pill" id="jumpBtn" type="button" onclick="scrollTranscriptToEnd()"><span id="jumpText">↓ 新发言</span></button>
+          <div class="composer-wrap">
+            <div class="composer-pill">
+              <label class="sr-only" for="manualSpeaker">发言人</label>
+              <select id="manualSpeaker" class="sr-only" tabindex="-1" aria-hidden="true">
+                <option value="对方发言">对方发言</option>
+                <option value="我" id="optManualMe">我</option>
+                <option value="手动补充">手动补充</option>
+              </select>
+              <div class="role-picker" id="rolePicker">
+                <button class="rp-trigger" id="rolePickerBtn" type="button" data-role="other" aria-haspopup="listbox" aria-expanded="false" aria-controls="roleMenu" title="切换发送角色与气泡方向">
+                  <span class="rp-av t-other" id="rpTrigAv" aria-hidden="true">对</span>
+                  <span class="rp-lbl-clip"><span class="rp-lbl" id="rpTrigLbl">对方发言</span></span>
+                  <svg class="i rp-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+                </button>
+                <div class="rp-menu" id="roleMenu" role="listbox" aria-label="选择发言角色" aria-hidden="true">
+                  <div class="rp-hl" id="rpHl" aria-hidden="true"></div>
+                  <button class="rp-opt" type="button" role="option" data-val="对方发言" data-role="other" aria-selected="true" tabindex="-1">
+                    <span class="rp-av rp-opt-av t-other" aria-hidden="true">对</span>
+                    <span class="rp-opt-body">
+                      <span class="rp-opt-name">对方发言</span>
+                      <span class="rp-opt-sub">左侧灰气泡 · 模拟对方</span>
+                    </span>
+                    <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="rp-opt" type="button" role="option" data-val="我" data-role="me" aria-selected="false" tabindex="-1">
+                    <span class="rp-av rp-opt-av t-me" id="rpOptMeAv" aria-hidden="true">我</span>
+                    <span class="rp-opt-body">
+                      <span class="rp-opt-name" id="rpOptMeName">我</span>
+                      <span class="rp-opt-sub">右侧青气泡 · 我方发言</span>
+                    </span>
+                    <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="rp-opt" type="button" role="option" data-val="手动补充" data-role="note" aria-selected="false" tabindex="-1">
+                    <span class="rp-av rp-opt-av t-note" aria-hidden="true">补</span>
+                    <span class="rp-opt-body">
+                      <span class="rp-opt-name">手动补充</span>
+                      <span class="rp-opt-sub">居中提示条 · 会议纪要</span>
+                    </span>
+                    <svg class="i rp-opt-chk" aria-hidden="true"><use href="#i-check"/></svg>
+                  </button>
+                </div>
+              </div>
+              <label class="sr-only" for="manualText">补充或模拟发言</label>
+              <input id="manualText" type="text" placeholder="模拟对方发言 · Enter" onkeydown="if(event.key==='Enter') sendManual()" />
+              <button class="send-up" id="btnSendManual" type="button" onclick="sendManual()" aria-label="发送"><svg class="i"><use href="#i-up"/></svg></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Read-Only Source File Preview -->
+        <div class="drawer-pane" id="epane-code" role="tabpanel" hidden>
+          <div class="ev-code-bar">
+            <div class="ev-code-meta">
+              <span class="badge badge-neutral" id="codeDrawerRepoBadge" hidden></span>
+              <span class="ev-code-path mono" id="codeDrawerTitle">点击任意代码路径只读预览源码</span>
+            </div>
+            <div class="ev-code-acts">
+              <button class="btn-quiet" type="button" onclick="copyCodePreviewPath()" title="复制路径">路径</button>
+              <button class="btn-quiet" id="btnCopyCodeSnippet" type="button" onclick="copyCodePreviewText()" disabled>复制</button>
+              <button class="btn-primary ev-ide-btn" id="btnOpenCodeInIde" type="button" onclick="openCodePreviewInIde()" title="在本地代码编辑器中跳转到对应行"><svg class="i"><use href="#i-ext"/></svg>跳 IDE</button>
+            </div>
+          </div>
+          <div class="ev-code-scroll code-view-wrap" id="codeDrawerBody">
+            <div class="code-state-box">点击左侧冲突、追问或需求里的代码文件路径，在此只读高亮预览源码。</div>
+          </div>
+          <div class="ev-foot">
+            <span class="mono" id="codeRangeFoot">只读模式 · Esc 关闭</span>
+            <div class="code-pager">
+              <button class="btn-quiet" id="btnCodePrev" type="button" onclick="stepCodePreview(-1)" hidden>上一页</button>
+              <button class="btn-quiet" id="btnCodeNext" type="button" onclick="stepCodePreview(1)" hidden>下一页</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Cross-Meeting History Trace -->
+        <div class="drawer-pane" id="epane-history" role="tabpanel" hidden>
+          <div class="ev-hist-scroll" id="historyRefBody">
+            <div class="code-state-box">点击历史冲突卡片上的「推翻往期拍板 / 否决方案重提」，或打开历史账本回溯往期结论。</div>
+          </div>
+          <div class="ev-foot">
+            <span class="mono" id="historyRefMeta">memory_ledger.json · 只读回溯</span>
+            <button class="btn-quiet" type="button" onclick="openSessionEndModal('manual', 'archives')">管理归档</button>
+          </div>
+        </div>
+      </aside>
+    </div> <!-- /body-shell -->
+  </div> <!-- /app -->
 
   <!-- ───────── Frosted Slide-Over PRD Drawer ───────── -->
   <div class="scrim drawer-scrim" id="prdDrawer" onclick="if(event.target===this) closePrdDrawer()" aria-hidden="true">
@@ -539,33 +703,6 @@
       <div class="drawer-foot">
         <span>Esc 关闭抽屉 · 左侧语音流持续收听转写</span>
         <span class="mono" id="prdPathFoot">docs/PRD_draft.md</span>
-      </div>
-    </aside>
-  </div>
-
-  <!-- ───────── Read-Only Source File Preview Drawer ───────── -->
-  <div class="scrim drawer-scrim" id="codeDrawer" onclick="if(event.target===this) closeCodePreview()" aria-hidden="true">
-    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="codeDrawerTitle">
-      <div class="drawer-head">
-        <div class="code-meta-bar">
-          <span class="pill neutral">只读</span>
-          <span class="pill azure" id="codeDrawerRepoBadge" hidden></span>
-          <h3 class="code-meta-path" id="codeDrawerTitle">源码预览</h3>
-        </div>
-        <div class="drawer-hr">
-          <button class="btn btn-sm btn-ghost-blue" id="btnOpenCodeInIde" type="button" onclick="openCodePreviewInIde()" title="在配置的本地代码编辑器中跳转到对应行"><svg class="i"><use href="#i-ext"/></svg>在 IDE 中打开</button>
-          <button class="btn btn-sm" type="button" onclick="copyCodePreviewPath()"><svg class="i"><use href="#i-copy"/></svg>路径</button>
-          <button class="btn btn-sm" id="btnCopyCodeSnippet" type="button" onclick="copyCodePreviewText()">复制片段</button>
-          <button class="btn btn-icon" id="codeCloseBtn" type="button" onclick="closeCodePreview()" aria-label="关闭源码预览"><svg class="i"><use href="#i-x"/></svg></button>
-        </div>
-      </div>
-      <div class="drawer-body code-view-wrap" id="codeDrawerBody"></div>
-      <div class="drawer-foot">
-        <span class="mono" id="codeRangeFoot">Esc 关闭预览</span>
-        <div class="code-pager">
-          <button class="btn btn-sm" id="btnCodePrev" type="button" onclick="stepCodePreview(-1)" hidden>上一页</button>
-          <button class="btn btn-sm" id="btnCodeNext" type="button" onclick="stepCodePreview(1)" hidden>下一页</button>
-        </div>
       </div>
     </aside>
   </div>
@@ -688,6 +825,26 @@
       <!-- Tab: Audio & ASR -->
       <div class="field-stack" id="stab-audio" role="tabpanel" hidden>
         <div class="field-card">
+          <div class="hw-row-between">
+            <span class="modal-label" style="margin:0">采集声道与自动分析开关</span>
+          </div>
+          <div class="field-row" style="gap:16px;flex-wrap:wrap">
+            <label class="check-inline" style="font-size:12.5px">
+              <input type="checkbox" id="chkLoopback" checked onchange="toggleChannel('loopback')" />
+              <span>采集对方声音（系统内录）</span>
+            </label>
+            <label class="check-inline" style="font-size:12.5px">
+              <input type="checkbox" id="chkMic" checked onchange="toggleChannel('mic')" />
+              <span>采集本地麦克风</span>
+            </label>
+            <label class="check-inline" style="font-size:12.5px">
+              <input type="checkbox" id="chkAutoTrigger" checked onchange="saveAutoTrigger()" />
+              <span>发言积累后自动通知 AI 分析</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field-card">
           <div style="display:flex;align-items:center;justify-content:space-between">
             <span class="modal-label" style="margin:0">CH-A · 对方声音（系统音频内录）</span>
             <span class="mono hint" id="modalValLoop">0%</span>
@@ -734,6 +891,17 @@
 
       <!-- Tab: AI & Quick Hotkey -->
       <div class="field-stack" id="stab-ai" role="tabpanel" hidden>
+        <div class="field-card">
+          <div class="hw-row-between" style="gap:8px;flex-wrap:wrap">
+            <span class="modal-label" style="margin:0">界面主题（暖纸面亮色 / 暖石墨暗色）</span>
+            <div class="mcp-mode-tabs" role="group" aria-label="界面主题切换">
+              <button type="button" id="btnSetThemeLight" class="mcp-tab is-active" onclick="applyTheme('light')">1A 暖纸面亮色</button>
+              <button type="button" id="btnSetThemeDark" class="mcp-tab" onclick="applyTheme('dark')">1B 暖石墨暗色</button>
+            </div>
+          </div>
+          <span class="hint" style="margin:0">主题偏好会自动保存在本机浏览器中，顶栏右上角也可一键切换。</span>
+        </div>
+
         <p class="modal-desc">针对临时会议：开启自动接入后，点击「开始收听」或按下全局热键即可秒级启动双路收听并连上默认 AI 引擎，无需打开桌面端复制提示词。</p>
         <div class="field-card">
           <div>
@@ -768,7 +936,7 @@
           <div class="hint" id="hotkeyStatusHint">托盘右键也可一键点击「应急开会 · 收听+连 AI」。</div>
         </div>
 
-        <div class="field-card">
+        <div class="field-card" id="mcpSettingsCard">
           <div class="hw-row-between">
             <span class="modal-label" style="margin:0">本地只读 MCP 接入（散会直连 AI 编辑器 / 客户端写代码）</span>
             <span class="pill green" id="mcpStatusPill" style="font-size:10.5px">已开启 · 5 个只读工具</span>
@@ -1161,23 +1329,6 @@
     </div>
   </div>
 
-  <!-- ───────── Read-Only Historical Meeting Decision Detail Modal ───────── -->
-  <div class="scrim" id="historyRefModal" onclick="if(event.target===this) closeHistoryRefModal()" aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="historyRefTitle" style="max-width:600px">
-      <div class="modal-head">
-        <div>
-          <h3 id="historyRefTitle">历史会议原结论</h3>
-          <span class="hint mono" id="historyRefMeta" style="display:block;margin-top:2px">只读回溯</span>
-        </div>
-        <button class="btn btn-icon" id="historyRefCloseBtn" type="button" onclick="closeHistoryRefModal()" aria-label="关闭历史结论弹窗"><svg class="i"><use href="#i-x"/></svg></button>
-      </div>
-      <div class="field-stack hist-detail-body" id="historyRefBody"></div>
-      <div class="modal-foot">
-        数据来自当前工作区 <code>.meeting-copilot/memory_ledger.json</code> 真实归档提炼，仅作只读核对。
-      </div>
-    </div>
-  </div>
-
   <div class="help-pop" id="helpPop" role="dialog" aria-modal="false" aria-labelledby="hpTitle" aria-hidden="true">
     <div class="hp-head">
       <div>
@@ -1201,6 +1352,14 @@
         <button type="button" id="hpPrev" onclick="stepHelpPop(-1)">上一项</button>
         <button type="button" id="hpNext" class="is-primary" onclick="stepHelpPop(1)">下一项</button>
       </span>
+    </div>
+  </div>
+
+  <!-- ───────── Instant 0ms Ctrl+K Command Palette ───────── -->
+  <div class="cmd-scrim" id="cmdModal" role="dialog" aria-modal="true" aria-label="快捷动作面板" aria-hidden="true" onclick="if(event.target===this) closeCmdPalette()">
+    <div class="cmd-card">
+      <input class="cmd-input" id="cmdInput" type="text" placeholder="输入关键词：准备、旁听、审定、主题、监听条、转写、MCP、导出…" autocomplete="off" />
+      <div class="cmd-list" id="cmdList"></div>
     </div>
   </div>
 

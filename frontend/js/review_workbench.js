@@ -1,11 +1,11 @@
-/* HearParse · Post-Meeting Interactive PRD Review Workbench (v1.2) */
+/* HearParse · Post-Meeting Interactive PRD Review Workbench (v1.4 Craft Hairline + Live PRD) */
 import {
-  $, escapeHtml, formatEntryAnchorLabel, formatHistoryShortDate, hooks, icon, pad2,
-  positionSegThumb, showToast, state, ui, winFlags, writeClipboard,
+  $, buildOrphanProofMeta, escapeHtml, formatEntryAnchorLabel, formatHistoryShortDate,
+  hasSessionContent, hooks, icon, pad2, parseRepoFileRef, showToast, state, ui, winFlags, writeClipboard,
 } from "./store.js";
 import { api } from "./api.js";
 
-let rwTab = "all"; // "all" | "questions" | "reqs" | "conflicts" | "rejected"
+let rwTab = "all"; // "all" | "conflicts" | "reqs" | "questions" | "rejected"
 let rwPrdView = "preview"; // "preview" | "source"
 let activeEditKey = ""; // e.g. "requirement:r1", "question:q2", "conflict:c1", "rejected:d1"
 let activeOwnerPopId = ""; // requirement id whose inline owner popover is open
@@ -13,6 +13,7 @@ let activeConvertState = null; // { qid: string, target: "requirement" | "reject
 let summaryEditing = false;
 let armedDeleteKey = "";
 let armedDeleteTimer = 0;
+let linkedReviewKey = "";
 
 function clearDeleteArm() {
   armedDeleteKey = "";
@@ -42,7 +43,6 @@ function syncReviewToggleButton() {
   btn.classList.toggle("is-active", on);
   btn.setAttribute("aria-pressed", String(on));
   if (lbl) lbl.textContent = on ? "返回听析" : "审定台";
-  btn.title = on ? "返回实时三栏听析视图" : "切换到宽屏会后交互式 PRD 审定台";
 }
 
 export function enterReviewMode() {
@@ -51,35 +51,37 @@ export function enterReviewMode() {
     hooks.openSettingsModal("ws");
     return;
   }
-  // Automatically exit narrow compact mode AND cancel always-on-top so wide workbench doesn't block screen
   if (winFlags.compact || winFlags.on_top) {
     hooks.exitCompactAndUnpin();
   }
   ui.reviewMode = true;
+  ui.stage = "review";
   const appEl = document.querySelector(".app");
   if (appEl) appEl.classList.add("is-review");
   const wb = $("reviewWorkbench");
   if (wb) wb.hidden = false;
   syncReviewToggleButton();
+  hooks.syncShellStage();
   renderReviewWorkbench();
-  requestAnimationFrame(() => {
-    positionSegThumb($("rwFilterSeg"), false);
-    positionSegThumb($("rwPrdSeg"), false);
-  });
 }
 
 export function exitReviewMode() {
   ui.reviewMode = false;
+  if (ui.stage === "review") {
+    ui.stage = (state.audio && state.audio.running) || hasSessionContent() ? "live" : "prep";
+  }
   activeEditKey = "";
   activeOwnerPopId = "";
   activeConvertState = null;
   summaryEditing = false;
+  linkedReviewKey = "";
   clearDeleteArm();
   const appEl = document.querySelector(".app");
   if (appEl) appEl.classList.remove("is-review");
   const wb = $("reviewWorkbench");
   if (wb) wb.hidden = true;
   syncReviewToggleButton();
+  hooks.syncShellStage();
   hooks.renderAnalysis({ flip: false, syncLinks: false });
 }
 
@@ -88,6 +90,7 @@ export function toggleReviewMode() {
   else enterReviewMode();
 }
 
+/* ───────── Copy as AI Dev Context (v1.3 Full Parity) ───────── */
 export function buildAiDevContextPrompt() {
   const a = state.analysis || {};
   const ws = state.current_workspace || "";
@@ -149,7 +152,7 @@ export function buildAiDevContextPrompt() {
   lines.push("", "## 4. 已否决方案（请勿采用或重新引入）", "");
   if (rej.length) {
     rej.forEach((d, idx) => {
-      const reason = d.reason ? ` — 否决原因：${d.reason}` : "";
+      const reason = d.reason ? ` - 否决原因：${d.reason}` : "";
       lines.push(`${idx + 1}. **${d.proposal || ""}**${reason}${formatSrcIds(d.source_entry_ids)}`);
     });
   } else {
@@ -161,7 +164,7 @@ export function buildAiDevContextPrompt() {
     qs.forEach((q, idx) => {
       const files = (q.related_files || []).filter(Boolean);
       const fPart = files.length ? ` ${files.map((f) => `\`${f}\``).join(" ")}` : "";
-      const rPart = q.reason ? ` — ${q.reason}` : "";
+      const rPart = q.reason ? ` - ${q.reason}` : "";
       lines.push(`${idx + 1}. ${q.question || ""}${rPart}${fPart}`);
     });
   }
@@ -180,7 +183,35 @@ export async function copyAiDevContext() {
   showToast("已复制完整 AI 研发上下文，可直接粘贴到任意 AI 聊天窗口或编辑器");
 }
 
-export function renderReviewPrd() {
+/* ───────── Right Pane: Notion/Craft-Grade Live PRD Preview & Sync Feedback ───────── */
+function pulsePrdSync(label = "已同步") {
+  const note = $("prdSyncNote");
+  const txt = $("prdSyncTxt");
+  if (txt) txt.textContent = label;
+  if (!note) return;
+  note.classList.remove("is-pulse");
+  void note.offsetWidth;
+  note.classList.add("is-pulse");
+}
+
+function flashMatchingPrdLine(needle) {
+  const body = $("rwPrdBody");
+  if (!body || !needle || rwPrdView !== "preview") return;
+  const snippet = String(needle).trim().slice(0, 14);
+  if (!snippet) return;
+  const targets = body.querySelectorAll("li, p, h3, h4");
+  for (const el of targets) {
+    if ((el.textContent || "").includes(snippet)) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.remove("is-flash");
+      void el.offsetWidth;
+      el.classList.add("is-flash");
+      break;
+    }
+  }
+}
+
+export function renderReviewPrd(highlightNeedle = "") {
   const body = $("rwPrdBody");
   if (!body) return;
   const md = state.prd_markdown || "";
@@ -189,15 +220,19 @@ export function renderReviewPrd() {
     ? String(state.analysis.updated_at).replace(/^\d{4}-\d{2}-\d{2}\s+/, "")
     : "";
   if (!md.trim()) {
-    body.innerHTML = `<div class="empty-box" style="margin-top:14vh"><div class="glyph">文</div><h3>暂无需求文档草稿</h3><p>审定台内的任何修改会实时同步并渲染到此处，确认后可一键导出到 docs/ 目录。</p></div>`;
+    body.innerHTML = `<div class="doc-empty" style="margin-top:12vh;text-align:center">暂无需求文档草稿。审定台内的修改会实时同步并渲染到此处，确认后可一键导出到 docs/ 目录。</div>`;
     return;
   }
-  const meta = `<div class="prd-meta"><span>${escapeHtml(name)} / docs / PRD_draft.md</span>${updated ? `<span class="pill round green">所见即所得 · ${escapeHtml(updated)}</span>` : ""}</div>`;
-  body.innerHTML = meta + (rwPrdView === "source"
-    ? `<pre class="prd-src">${escapeHtml(md)}</pre>`
-    : `<article class="doc">${hooks.renderMarkdown(md)}</article>`);
+  const meta = `<div class="prd-meta"><span>${escapeHtml(name)} / docs / PRD_draft.md</span>${updated ? `<span class="meta-dot">·</span><span>实时同步 ${escapeHtml(updated)}</span>` : ""}</div>`;
+  body.innerHTML = rwPrdView === "source"
+    ? `${meta}<pre class="prd-src">${escapeHtml(md)}</pre>`
+    : `<article class="doc prd-doc">${meta}${hooks.renderMarkdown(md)}</article>`;
+  if (highlightNeedle) {
+    requestAnimationFrame(() => flashMatchingPrdLine(highlightNeedle));
+  }
 }
 
+/* ───────── Summary Block ───────── */
 function renderReviewSummary() {
   const txtEl = $("rwSummaryText");
   const edEl = $("rwSummaryEditor");
@@ -236,7 +271,8 @@ export async function saveReviewSummary() {
     if (typeof res.prd_markdown === "string") state.prd_markdown = res.prd_markdown;
     summaryEditing = false;
     renderReviewSummary();
-    renderReviewPrd();
+    renderReviewPrd(val);
+    pulsePrdSync("摘要已同步");
     hooks.renderAnalysis({ flip: false, syncLinks: false });
     showToast("已更新会议摘要并同步 PRD");
   } catch (e) {
@@ -244,201 +280,112 @@ export async function saveReviewSummary() {
   }
 }
 
-function renderStatsBar() {
-  const el = $("rwStats");
-  if (!el) return;
-  const a = state.analysis || {};
-  const qs = a.open_questions || [];
-  const openQ = qs.filter((q) => !q.resolved).length;
-  const reqs = a.confirmed_requirements || [];
-  const unassigned = reqs.filter((r) => !r.owner_type || r.owner_type === "unassigned").length;
-  const cs = a.code_conflicts || [];
-  const rj = a.rejected_decisions || [];
-  el.innerHTML = [
-    `<span class="pill round ${openQ ? "orange" : "green"}">待清追问 ${openQ}</span>`,
-    `<span class="pill round green">已定需求 ${reqs.length}</span>`,
-    unassigned ? `<span class="pill round neutral">待认领 ${unassigned}</span>` : "",
-    `<span class="pill round ${cs.length ? "crimson" : "neutral"}">冲突 ${cs.length}</span>`,
-    `<span class="pill round neutral">已否决 ${rj.length}</span>`,
-  ].filter(Boolean).join("");
+/* ───────── Closing Progress Bar & Things Radial Pie Helper ───────── */
+function radialPieSvg(done, total) {
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  const ratio = total > 0 ? Math.max(0, Math.min(1, done / total)) : 1;
+  const offset = (c * (1 - ratio)).toFixed(2);
+  return `<svg class="pie-ico" viewBox="0 0 16 16" aria-hidden="true"><circle class="pie-track" cx="8" cy="8" r="${r}"/><circle class="pie-fill" cx="8" cy="8" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset}"/></svg>`;
 }
 
-function cardActionToolsHtml(cat, id) {
+function renderClosingProgress() {
+  const mainEl = $("rwProgMain");
+  const subEl = $("rwProgSub");
+  const fillEl = $("rwProgFill");
+  const exportBtn = $("btnRwExportPrd");
+  if (!mainEl) return;
+
+  const a = state.analysis || {};
+  const cs = a.code_conflicts || [];
+  const reqs = a.confirmed_requirements || [];
+  const qs = a.open_questions || [];
+  const rj = a.rejected_decisions || [];
+
+  const pendingC = cs.filter((c) => !c.edited_by_user).length;
+  const unassignedR = reqs.filter((r) => !r.owner_type || r.owner_type === "unassigned").length;
+  const openQ = qs.filter((q) => !q.resolved && !q.converted_to).length;
+
+  const totalUnits = cs.length + reqs.length + qs.length;
+  const doneUnits = (cs.length - pendingC) + (reqs.length - unassignedR) + (qs.length - openQ);
+  const pct = totalUnits > 0 ? Math.round((doneUnits / totalUnits) * 100) : 100;
+
+  if (fillEl) fillEl.style.width = `${pct}%`;
+
+  const allDone = totalUnits > 0 && pendingC === 0 && unassignedR === 0 && openQ === 0;
+  if (exportBtn) exportBtn.classList.toggle("is-ready", allDone);
+
+  if (pendingC > 0) {
+    mainEl.className = "rw-progress-main is-alert";
+    mainEl.textContent = `还有 ${pendingC} 项冲突待人工确认`;
+  } else if (unassignedR > 0 || openQ > 0) {
+    mainEl.className = "rw-progress-main";
+    mainEl.textContent = `还剩 ${unassignedR + openQ} 项归属或追问待收口`;
+  } else if (totalUnits === 0) {
+    mainEl.className = "rw-progress-main";
+    mainEl.textContent = "暂无待审定条目";
+  } else {
+    mainEl.className = "rw-progress-main is-done";
+    mainEl.textContent = "全部审定完成，可以导出 PRD";
+  }
+
+  if (subEl) {
+    const parts = [];
+    if (reqs.length) parts.push(`${reqs.length} 项需求${unassignedR ? `（${unassignedR} 待认领）` : ""}`);
+    if (qs.length) parts.push(`${openQ} 项追问待清`);
+    if (rj.length) parts.push(`${rj.length} 项已否决`);
+    subEl.textContent = parts.join(" · ") || "会议结论会实时汇总到此";
+  }
+}
+
+/* ───────── Shared De-Pillified Metadata Helpers for Review Rows ───────── */
+function reviewCodeUnits(files) {
+  return (files || []).filter(Boolean).map((f) => {
+    const parsed = parseRepoFileRef(f);
+    const display = parsed.alias ? `[${parsed.alias}]/${parsed.rel}` : (parsed.rel || f);
+    return `<button class="meta-link" type="button" data-preview-file="${escapeHtml(f)}" title="浮层预览只读源码：${escapeHtml(f)}">${escapeHtml(display)}</button>` +
+      `<button class="meta-ide" type="button" data-open-ide="${escapeHtml(f)}" title="在本地 IDE 打开">IDE</button>`;
+  });
+}
+
+function reviewAnchorUnit(ids) {
+  const nums = (Array.isArray(ids) ? ids : [])
+    .map((n) => parseInt(String(n).replace(/^#/, ""), 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!nums.length) return "";
+  return Array.from(new Set(nums)).map((id) => {
+    const lbl = formatEntryAnchorLabel(id) || `#${pad2(id)}`;
+    return `<button class="meta-link" type="button" data-jump-eid="${id}" title="浮层定位原话 ${escapeHtml(lbl)}">${escapeHtml(lbl)}</button>`;
+  }).join(`<span class="meta-dot" aria-hidden="true">/</span>`);
+}
+
+function rowToolsHtml(cat, id) {
   const delKey = `${cat}:${id}`;
   const isArmed = armedDeleteKey === delKey;
-  return `<span class="rw-card-tools">
-    <button class="card-copy-btn" type="button" data-copy-card="${escapeHtml(cat)}:${escapeHtml(id)}" title="复制该条结论（适合发飞书/钉钉群）" aria-label="复制该条结论">${icon("copy")}</button>
-    <button class="btn btn-sm" type="button" data-rw-edit="${escapeHtml(cat)}:${escapeHtml(id)}" style="height:22px;padding:0 7px;font-size:11px">${icon("edit")}编辑</button>
-    <button class="btn btn-sm ${isArmed ? "btn-danger" : ""}" type="button" data-rw-del="${escapeHtml(cat)}:${escapeHtml(id)}" style="height:22px;padding:0 7px;font-size:11px">${isArmed ? "确认删除" : "删除"}</button>
-  </span>`;
+  return `<div class="item-actions${isArmed ? " is-always" : ""}">
+    <button class="row-act" type="button" data-copy-card="${escapeHtml(cat)}:${escapeHtml(id)}" title="复制该条结论" aria-label="复制该条结论">${icon("copy")}</button>
+    <button class="row-act" type="button" data-rw-edit="${escapeHtml(cat)}:${escapeHtml(id)}">${icon("edit")}<span>编辑</span></button>
+    <button class="row-act ${isArmed ? "is-danger" : ""}" type="button" data-rw-del="${escapeHtml(cat)}:${escapeHtml(id)}">${isArmed ? "确认删除" : "删除"}</button>
+  </div>`;
 }
 
-function renderQuestionCardHtml(q) {
-  const id = String(q.id || "");
-  const cardKey = `question:${id}`;
-  const isEditing = activeEditKey === cardKey;
-  const isRes = !!q.resolved;
-  const convTo = q.converted_to ? String(q.converted_to).toUpperCase() : "";
-  const prio = String(q.priority || "medium").toLowerCase();
-  const prioLbl = isRes ? (convTo ? `已转 ${convTo}` : "已问清") : (prio === "high" ? "P0 优先" : (prio === "low" ? "补充" : "P1 建议"));
-  const prioCls = isRes ? "green" : (prio === "high" ? "orange-solid" : (prio === "low" ? "neutral" : "azure"));
-
-  if (isEditing) {
-    return `<article class="rw-card is-editing" data-rw-card="${escapeHtml(cardKey)}">
-      <div class="rw-inline-form" style="margin-top:0;border:none;padding:0;background:transparent">
-        <div class="rw-inline-row">
-          <select data-field="priority">
-            <option value="high"${prio === "high" ? " selected" : ""}>P0 高优先</option>
-            <option value="medium"${prio === "medium" ? " selected" : ""}>P1 中优先</option>
-            <option value="low"${prio === "low" ? " selected" : ""}>补充</option>
-          </select>
-          <input type="text" data-field="related_files" value="${escapeHtml((q.related_files || []).join(", "))}" placeholder="关联文件路径（逗号分隔，如 backend/server.py:42）" />
-        </div>
-        <textarea rows="2" data-field="question" placeholder="待确认追问内容">${escapeHtml(q.question || "")}</textarea>
-        <input type="text" data-field="reason" value="${escapeHtml(q.reason || "")}" placeholder="追问原因 / 依据" />
-        <div class="rw-inline-actions">
-          <button class="btn btn-sm" type="button" data-rw-cancel-edit="1">取消</button>
-          <button class="btn btn-sm btn-dark" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
-        </div>
-      </div>
-    </article>`;
-  }
-
-  const convOpen = activeConvertState && activeConvertState.qid === id ? activeConvertState.target : "";
-  let convFormHtml = "";
-  if (convOpen === "requirement") {
-    const myLbl = (state.my_profile && state.my_profile.display_label) || "我";
-    convFormHtml = `<div class="rw-inline-form" data-rw-convert-form="${escapeHtml(id)}" data-target="requirement">
-      <strong style="font-size:12px">转为已明确需求</strong>
-      <div class="rw-inline-row">
-        <input type="text" data-field="module" value="通用" placeholder="所属模块" />
-        <select data-field="owner_type" data-rw-conv-otype="1">
-          <option value="me">归我（${escapeHtml(myLbl)}）</option>
-          <option value="other">指派他人</option>
-          <option value="unassigned" selected>待认领</option>
-        </select>
-        <input type="text" data-field="owner" value="" placeholder="负责人姓名（选他人时填写）" />
-      </div>
-      <textarea rows="2" data-field="content" placeholder="补充拍板结论（默认沿用追问要点）">${escapeHtml(q.question || "")}</textarea>
-      <div class="rw-inline-actions">
-        <button class="btn btn-sm" type="button" data-rw-cancel-convert="1">取消</button>
-        <button class="btn btn-sm btn-dark" type="button" data-rw-submit-convert="${escapeHtml(id)}">确认转为需求</button>
-      </div>
-    </div>`;
-  } else if (convOpen === "rejected") {
-    convFormHtml = `<div class="rw-inline-form" data-rw-convert-form="${escapeHtml(id)}" data-target="rejected">
-      <strong style="font-size:12px">转为已否决方案</strong>
-      <input type="text" data-field="proposal" value="${escapeHtml(q.question || "")}" placeholder="被否决的方案简述" />
-      <textarea rows="2" data-field="reason" placeholder="填写否决原因（为何不做 / 暂缓）">${escapeHtml(q.reason || "")}</textarea>
-      <div class="rw-inline-actions">
-        <button class="btn btn-sm" type="button" data-rw-cancel-convert="1">取消</button>
-        <button class="btn btn-sm btn-dark" type="button" data-rw-submit-convert="${escapeHtml(id)}">确认移入已否决</button>
-      </div>
-    </div>`;
-  }
-
-  return `<article class="rw-card ${convTo ? "is-converted" : ""}" data-rw-card="${escapeHtml(cardKey)}">
-    <div class="rw-card-top">
-      <span class="rw-card-meta">
-        <button class="tick" type="button" role="checkbox" aria-checked="${isRes ? "true" : "false"}" data-toggle-q="${escapeHtml(id)}" style="width:18px;height:18px">${icon("check")}</button>
-        <span class="pill ${prioCls}">${escapeHtml(prioLbl)}</span>
-        <span class="q-id">${escapeHtml(id.toUpperCase())}</span>
-        ${q.edited_by_user ? `<span class="pill neutral" style="font-size:10px">已审定</span>` : ""}
-      </span>
-      ${cardActionToolsHtml("question", id)}
-    </div>
-    <h4 class="rw-card-title">${escapeHtml(q.question || "")}</h4>
-    ${q.reason ? `<p class="rw-card-desc">${escapeHtml(q.reason)}</p>` : ""}
-    ${hooks.chipsHtml(q.related_files)}
-    ${!convTo ? `<div class="rw-card-actions">
-      <button class="btn btn-sm btn-ghost-blue" type="button" data-rw-open-convert="${escapeHtml(id)}:requirement">转为已定需求</button>
-      <button class="btn btn-sm" type="button" data-rw-open-convert="${escapeHtml(id)}:rejected">转为已否决方案</button>
-    </div>` : ""}
-    ${convFormHtml}
-  </article>`;
-}
-
-function renderRequirementCardHtml(r) {
-  const id = String(r.id || "");
-  const cardKey = `requirement:${id}`;
-  const isEditing = activeEditKey === cardKey;
-  const ot = (r.owner_type === "me" || r.owner_type === "other") ? r.owner_type : "unassigned";
-  const myLbl = (state.my_profile && state.my_profile.display_label) || "我";
-  const ownerTxt = ot === "me" ? `归我 · ${String(r.owner || myLbl).replace(/\(我\)$/, "")}` : (ot === "other" ? (r.owner || "其他同事") : "待认领");
-  const tone = ot === "me" ? "green" : (ot === "other" ? "azure" : "neutral");
-
-  if (isEditing) {
-    return `<article class="rw-card is-editing" data-rw-card="${escapeHtml(cardKey)}">
-      <div class="rw-inline-form" style="margin-top:0;border:none;padding:0;background:transparent">
-        <div class="rw-inline-row">
-          <input type="text" data-field="module" value="${escapeHtml(r.module || "通用")}" placeholder="所属模块" />
-          <select data-field="owner_type">
-            <option value="me"${ot === "me" ? " selected" : ""}>归我</option>
-            <option value="other"${ot === "other" ? " selected" : ""}>他人</option>
-            <option value="unassigned"${ot === "unassigned" ? " selected" : ""}>待认领</option>
-          </select>
-          <input type="text" data-field="owner" value="${escapeHtml(r.owner || "")}" placeholder="负责人姓名" />
-        </div>
-        <textarea rows="2" data-field="content" placeholder="明确需求描述">${escapeHtml(r.content || "")}</textarea>
-        <input type="text" data-field="owner_reason" value="${escapeHtml(r.owner_reason || "")}" placeholder="分工依据（可选）" />
-        <input type="text" data-field="related_files" value="${escapeHtml((r.related_files || []).join(", "))}" placeholder="关联文件路径（逗号分隔）" />
-        <div class="rw-inline-actions">
-          <button class="btn btn-sm" type="button" data-rw-cancel-edit="1">取消</button>
-          <button class="btn btn-sm btn-dark" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
-        </div>
-      </div>
-    </article>`;
-  }
-
-  let ownerPopHtml = "";
-  if (activeOwnerPopId === id) {
-    const known = getKnownOwnerNames();
-    const curOtherName = ot === "other" ? (r.owner || "") : "";
-    ownerPopHtml = `<div class="rw-owner-pop" data-rw-owner-pop="${escapeHtml(id)}">
-      <div class="rw-inline-row">
-        <button class="btn btn-sm ${ot === "me" ? "btn-dark" : ""}" type="button" data-rw-quick-owner="${escapeHtml(id)}:me">归我（${escapeHtml(myLbl)}）</button>
-        <button class="btn btn-sm ${ot === "unassigned" ? "btn-dark" : ""}" type="button" data-rw-quick-owner="${escapeHtml(id)}:unassigned">设为待认领</button>
-      </div>
-      <div class="rw-inline-row">
-        <input type="text" data-field="other_owner_name" list="rwOwnerNames" value="${escapeHtml(curOtherName)}" placeholder="指派给具体负责人（输入姓名回车）" />
-        <datalist id="rwOwnerNames">${known.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
-        <button class="btn btn-sm btn-dark" type="button" data-rw-save-other-owner="${escapeHtml(id)}" style="flex:0 0 auto">指派他人</button>
-        <button class="btn btn-sm" type="button" data-rw-close-owner="1" style="flex:0 0 auto">取消</button>
-      </div>
-    </div>`;
-  }
-
-  return `<article class="rw-card" data-rw-card="${escapeHtml(cardKey)}">
-    <div class="rw-card-top">
-      <span class="rw-card-meta">
-        <button type="button" class="pill ${tone} rw-owner-btn" data-rw-owner-open="${escapeHtml(id)}" title="点击快捷修改归属人">${escapeHtml(ownerTxt)} ▾</button>
-        <span class="r-mod">${escapeHtml(r.module || "通用")}</span>
-        <span class="q-id">${escapeHtml(id.toUpperCase())}</span>
-        ${r.edited_by_user ? `<span class="pill neutral" style="font-size:10px">已审定</span>` : ""}
-      </span>
-      ${cardActionToolsHtml("requirement", id)}
-    </div>
-    <p class="rw-card-title" style="font-weight:500">${escapeHtml(r.content || "")}</p>
-    ${r.owner_reason ? `<p class="rw-card-desc">依据：${escapeHtml(r.owner_reason)}</p>` : ""}
-    ${((r.related_files && r.related_files.length) || (r.source_entry_ids && r.source_entry_ids.length))
-      ? `<div class="r-refs">${hooks.chipsHtml(r.related_files)}${hooks.entryRefChipsHtml(r.source_entry_ids)}</div>`
-      : ""}
-    ${ownerPopHtml}
-  </article>`;
-}
-
-function renderConflictCardHtml(c) {
+/* ───────── 4 Hairline Review Row Renderers ───────── */
+function renderConflictRowHtml(c) {
   const id = String(c.id || "");
   const cardKey = `conflict:${id}`;
   const isEditing = activeEditKey === cardKey;
   const sev = String(c.severity || "warning").toLowerCase();
   const isHigh = sev === "error" || sev === "critical" || sev === "high";
-  const sevLabel = isHigh ? "严重" : (sev === "info" ? "提示" : "警告");
+  const ctype = String(c.conflict_type || "code").toLowerCase();
+  const href = c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
+  const isHist = Boolean(href && (ctype === "history_decision" || ctype === "history_rejected"));
+  const badgeLbl = isHist ? "历史冲突" : (isHigh ? "严重" : (sev === "info" ? "提示" : "警告"));
+  const badgeCls = (isHist || isHigh) ? "badge-conflict" : "badge-warn";
 
   if (isEditing) {
-    return `<article class="rw-card is-editing" data-rw-card="${escapeHtml(cardKey)}">
-      <div class="rw-inline-form" style="margin-top:0;border:none;padding:0;background:transparent">
-        <div class="rw-inline-row">
+    return `<article class="doc-row is-conflict is-editing" data-rw-card="${escapeHtml(cardKey)}">
+      <div class="inline-editor">
+        <div class="inline-editor-row">
           <select data-field="severity">
             <option value="error"${sev === "error" ? " selected" : ""}>严重阻塞</option>
             <option value="warning"${sev === "warning" ? " selected" : ""}>风险警告</option>
@@ -448,102 +395,273 @@ function renderConflictCardHtml(c) {
         </div>
         <input type="text" data-field="title" value="${escapeHtml(c.title || "")}" placeholder="冲突标题" />
         <textarea rows="2" data-field="detail" placeholder="冲突详情与兼容建议">${escapeHtml(c.detail || "")}</textarea>
-        <div class="rw-inline-actions">
-          <button class="btn btn-sm" type="button" data-rw-cancel-edit="1">取消</button>
-          <button class="btn btn-sm btn-dark" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
+        <div class="inline-editor-acts">
+          <button class="btn-quiet" type="button" data-rw-cancel-edit="1">取消</button>
+          <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存并锁定实墨</button>
         </div>
       </div>
     </article>`;
   }
 
-  const ctype = String(c.conflict_type || "code").toLowerCase();
-  const href = c.history_ref && typeof c.history_ref === "object" ? c.history_ref : null;
-  let histBadge = "";
-  let histFoot = "";
-  if (href && (ctype === "history_decision" || ctype === "history_rejected")) {
+  let histUnit = "";
+  if (isHist && href && href.archive_id) {
     const sd = formatHistoryShortDate(href.meeting_date);
     const lbl = ctype === "history_rejected" ? "否决方案重提" : "推翻往期拍板";
-    const cls = ctype === "history_rejected" ? "is-rejected" : "is-decision";
-    histBadge = `<span class="hist-badge ${cls}">${escapeHtml(sd ? `${lbl} · ${sd}` : lbl)}</span>`;
-    if (href.archive_id) {
-      const mtitle = href.meeting_title || href.archive_id;
-      const mdate = href.meeting_date ? `（${href.meeting_date}）` : "";
-      histFoot = `<div class="hist-ref-row"><button class="hist-ref-btn" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}"><span>来源会议：${escapeHtml(mtitle)}${escapeHtml(mdate)}</span><span class="hist-ref-act">查看原结论 →</span></button></div>`;
-    }
+    histUnit = `<button class="meta-link is-hist" type="button" data-open-history-ref="${escapeHtml(href.archive_id)}">${escapeHtml(sd ? `${lbl} · ${sd}` : lbl)} →</button>`;
   }
+  const units = [
+    ...reviewCodeUnits(c.file ? [c.file] : []),
+    reviewAnchorUnit(c.source_entry_ids),
+    histUnit,
+  ].filter(Boolean);
+  const tail = c.edited_by_user ? `<span class="meta-locked">已审定</span>` : `<span>AI</span>`;
 
-  return `<article class="rw-card" data-rw-card="${escapeHtml(cardKey)}">
-    <div class="rw-card-top">
-      <span class="rw-card-meta">
-        <span class="pill ${isHigh ? "crimson" : "amber"}">${escapeHtml(sevLabel)}</span>
-        ${histBadge}
-        <span class="q-id">${escapeHtml(id.toUpperCase())}</span>
-        ${c.edited_by_user ? `<span class="pill neutral" style="font-size:10px">已审定</span>` : ""}
-      </span>
-      ${cardActionToolsHtml("conflict", id)}
+  return `<article class="doc-row is-conflict ${c.edited_by_user ? "is-human-edited" : ""} ${linkedReviewKey === cardKey ? "is-linked" : ""}" data-rw-card="${escapeHtml(cardKey)}" data-prd-needle="${escapeHtml(c.title || "")}">
+    <div class="item-body">
+      <div class="item-top">
+        <div class="item-top-l">
+          <span class="badge ${badgeCls}">${escapeHtml(badgeLbl)}</span>
+          <span class="mono">${escapeHtml(id.toUpperCase())}</span>
+        </div>
+        ${rowToolsHtml("conflict", id)}
+      </div>
+      <div class="item-title">${escapeHtml(c.title || "")}</div>
+      ${c.detail ? `<p class="item-desc">${escapeHtml(c.detail)}</p>` : ""}
+      ${buildOrphanProofMeta(units, tail)}
     </div>
-    <h4 class="rw-card-title">${escapeHtml(c.title || "")}</h4>
-    ${c.detail ? `<p class="rw-card-desc">${escapeHtml(c.detail)}</p>` : ""}
-    ${hooks.chipsHtml(c.file ? [c.file] : [])}
-    ${histFoot}
   </article>`;
 }
 
-function renderRejectedCardHtml(d) {
+function renderRequirementRowHtml(r, idx) {
+  const id = String(r.id || "");
+  const cardKey = `requirement:${id}`;
+  const isEditing = activeEditKey === cardKey;
+  const ot = (r.owner_type === "me" || r.owner_type === "other") ? r.owner_type : "unassigned";
+  const myLbl = (state.my_profile && state.my_profile.display_label) || "我";
+  const ownerTxt = ot === "me" ? `归我 · ${String(r.owner || myLbl).replace(/\(我\)$/, "")}` : (ot === "other" ? (r.owner || "其他同事") : "待认领");
+  const badgeCls = ot === "me" ? "badge-ok" : "badge-neutral";
+
+  if (isEditing) {
+    return `<article class="doc-row is-editing" data-rw-card="${escapeHtml(cardKey)}">
+      <div class="inline-editor">
+        <div class="inline-editor-row">
+          <input type="text" data-field="module" value="${escapeHtml(r.module || "通用")}" placeholder="所属模块" />
+          <select data-field="owner_type">
+            <option value="me"${ot === "me" ? " selected" : ""}>归我</option>
+            <option value="other"${ot === "other" ? " selected" : ""}>他人</option>
+            <option value="unassigned"${ot === "unassigned" ? " selected" : ""}>待认领</option>
+          </select>
+        </div>
+        <input type="text" data-field="owner" value="${escapeHtml(r.owner || "")}" placeholder="负责人姓名（选他人时填写）" />
+        <textarea rows="2" data-field="content" placeholder="明确需求描述">${escapeHtml(r.content || "")}</textarea>
+        <input type="text" data-field="owner_reason" value="${escapeHtml(r.owner_reason || "")}" placeholder="分工依据（可选）" />
+        <input type="text" data-field="related_files" value="${escapeHtml((r.related_files || []).join(", "))}" placeholder="关联文件路径（逗号分隔）" />
+        <div class="inline-editor-acts">
+          <button class="btn-quiet" type="button" data-rw-cancel-edit="1">取消</button>
+          <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存并锁定实墨</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  let ownerPopHtml = "";
+  if (activeOwnerPopId === id) {
+    const known = getKnownOwnerNames();
+    const curOtherName = ot === "other" ? (r.owner || "") : "";
+    ownerPopHtml = `<div class="inline-editor rw-owner-pop" data-rw-owner-pop="${escapeHtml(id)}">
+      <div class="rw-inline-row">
+        <button class="btn btn-sm ${ot === "me" ? "btn-dark" : ""}" type="button" data-rw-quick-owner="${escapeHtml(id)}:me">归我（${escapeHtml(myLbl)}）</button>
+        <button class="btn btn-sm ${ot === "unassigned" ? "btn-dark" : ""}" type="button" data-rw-quick-owner="${escapeHtml(id)}:unassigned">设为待认领</button>
+      </div>
+      <div class="rw-inline-row">
+        <input type="text" data-field="other_owner_name" list="rwOwnerNames" value="${escapeHtml(curOtherName)}" placeholder="指派给具体负责人（输入姓名回车）" />
+        <datalist id="rwOwnerNames">${known.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
+        <button class="btn btn-sm btn-dark" type="button" data-rw-save-other-owner="${escapeHtml(id)}" style="flex:0 0 auto">指派他人</button>
+        <button class="btn-quiet" type="button" data-rw-close-owner="1" style="flex:0 0 auto">取消</button>
+      </div>
+    </div>`;
+  }
+
+  const units = [
+    ...reviewCodeUnits(r.related_files),
+    reviewAnchorUnit(r.source_entry_ids),
+  ].filter(Boolean);
+  const tail = r.edited_by_user ? `<span class="meta-locked">已审定</span>` : `<span>AI</span>`;
+
+  return `<article class="doc-row ${r.edited_by_user ? "is-human-edited" : ""} ${linkedReviewKey === cardKey ? "is-linked" : ""}" data-rw-card="${escapeHtml(cardKey)}" data-prd-needle="${escapeHtml(r.content || "")}">
+    <span class="row-idx">${pad2(idx + 1)}</span>
+    <div class="item-body">
+      <div class="item-top">
+        <div class="item-top-l">
+          <button type="button" class="badge ${badgeCls} rw-owner-btn" data-rw-owner-open="${escapeHtml(id)}" title="点击快捷修改归属人">${escapeHtml(ownerTxt)} ▾</button>
+          ${r.module ? `<span>${escapeHtml(r.module)}</span>` : ""}
+        </div>
+        ${rowToolsHtml("requirement", id)}
+      </div>
+      <div class="item-title">${escapeHtml(r.content || "")}</div>
+      ${r.owner_reason ? `<p class="item-desc">依据：${escapeHtml(r.owner_reason)}</p>` : ""}
+      ${buildOrphanProofMeta(units, tail)}
+      ${ownerPopHtml}
+    </div>
+  </article>`;
+}
+
+function renderQuestionRowHtml(q) {
+  const id = String(q.id || "");
+  const cardKey = `question:${id}`;
+  const isEditing = activeEditKey === cardKey;
+  const isRes = !!q.resolved;
+  const convTo = q.converted_to ? String(q.converted_to).toUpperCase() : "";
+  const prio = String(q.priority || "medium").toLowerCase();
+  const badgeHtml = isRes
+    ? (convTo ? `<span class="badge badge-ok">已转 ${escapeHtml(convTo)}</span>` : "")
+    : (prio === "high" ? `<span class="badge badge-warn">P0</span>` : `<span class="badge badge-neutral">${prio === "low" ? "补充" : "P1"}</span>`);
+
+  if (isEditing) {
+    return `<article class="doc-row is-editing" data-rw-card="${escapeHtml(cardKey)}">
+      <div class="inline-editor">
+        <div class="inline-editor-row">
+          <select data-field="priority">
+            <option value="high"${prio === "high" ? " selected" : ""}>P0 高优先</option>
+            <option value="medium"${prio === "medium" ? " selected" : ""}>P1 中优先</option>
+            <option value="low"${prio === "low" ? " selected" : ""}>补充</option>
+          </select>
+          <input type="text" data-field="related_files" value="${escapeHtml((q.related_files || []).join(", "))}" placeholder="关联文件路径（逗号分隔）" />
+        </div>
+        <textarea rows="2" data-field="question" placeholder="待确认追问内容">${escapeHtml(q.question || "")}</textarea>
+        <input type="text" data-field="reason" value="${escapeHtml(q.reason || "")}" placeholder="追问原因 / 依据" />
+        <div class="inline-editor-acts">
+          <button class="btn-quiet" type="button" data-rw-cancel-edit="1">取消</button>
+          <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  const convOpen = activeConvertState && activeConvertState.qid === id ? activeConvertState.target : "";
+  let convFormHtml = "";
+  if (convOpen === "requirement") {
+    const myLbl = (state.my_profile && state.my_profile.display_label) || "我";
+    convFormHtml = `<div class="inline-editor" data-rw-convert-form="${escapeHtml(id)}" data-target="requirement">
+      <strong style="font-size:12.5px;color:var(--ink-primary)">转为已明确需求</strong>
+      <div class="inline-editor-row">
+        <input type="text" data-field="module" value="通用" placeholder="所属模块" />
+        <select data-field="owner_type" data-rw-conv-otype="1">
+          <option value="me">归我（${escapeHtml(myLbl)}）</option>
+          <option value="other">指派他人</option>
+          <option value="unassigned" selected>待认领</option>
+        </select>
+      </div>
+      <input type="text" data-field="owner" value="" placeholder="负责人姓名（选他人时填写）" />
+      <textarea rows="2" data-field="content" placeholder="补充拍板结论（默认沿用追问要点）">${escapeHtml(q.question || "")}</textarea>
+      <div class="inline-editor-acts">
+        <button class="btn-quiet" type="button" data-rw-cancel-convert="1">取消</button>
+        <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-submit-convert="${escapeHtml(id)}">确认转为需求</button>
+      </div>
+    </div>`;
+  } else if (convOpen === "rejected") {
+    convFormHtml = `<div class="inline-editor" data-rw-convert-form="${escapeHtml(id)}" data-target="rejected">
+      <strong style="font-size:12.5px;color:var(--ink-primary)">转为已否决方案</strong>
+      <input type="text" data-field="proposal" value="${escapeHtml(q.question || "")}" placeholder="被否决的方案简述" />
+      <textarea rows="2" data-field="reason" placeholder="填写否决原因（为何不做 / 暂缓）">${escapeHtml(q.reason || "")}</textarea>
+      <div class="inline-editor-acts">
+        <button class="btn-quiet" type="button" data-rw-cancel-convert="1">取消</button>
+        <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-submit-convert="${escapeHtml(id)}">确认移入已否决</button>
+      </div>
+    </div>`;
+  }
+
+  const units = [
+    ...reviewCodeUnits(q.related_files),
+    reviewAnchorUnit(q.source_entry_ids),
+  ].filter(Boolean);
+  const tail = q.edited_by_user ? `<span class="meta-locked">已审定</span>` : `<span>AI</span>`;
+
+  return `<article class="doc-row ${isRes ? "is-resolved" : ""} ${q.edited_by_user ? "is-human-edited" : ""} ${linkedReviewKey === cardKey ? "is-linked" : ""}" data-rw-card="${escapeHtml(cardKey)}" data-prd-needle="${escapeHtml(q.question || "")}">
+    <button class="q-tick" type="button" role="checkbox" aria-checked="${isRes ? "true" : "false"}" aria-label="${isRes ? "标记为未确认" : "标记为已问清"}" data-toggle-q="${escapeHtml(id)}">${icon("check")}</button>
+    <div class="item-body">
+      <div class="item-top">
+        <div class="item-top-l">
+          ${badgeHtml}
+          ${isRes && !convTo ? `<span>已问清</span>` : ""}
+        </div>
+        ${rowToolsHtml("question", id)}
+      </div>
+      <div class="item-title">${escapeHtml(q.question || "")}</div>
+      ${q.reason ? `<p class="item-desc">${escapeHtml(q.reason)}</p>` : ""}
+      ${buildOrphanProofMeta(units, tail)}
+      ${!convTo ? `<div class="rw-convert-links">
+        <button class="text-link" type="button" data-rw-open-convert="${escapeHtml(id)}:requirement">转为已定需求 →</button>
+        <span class="meta-dot">·</span>
+        <button class="btn-quiet" style="height:24px;padding:0 6px;font-size:12px" type="button" data-rw-open-convert="${escapeHtml(id)}:rejected">移入已否决</button>
+      </div>` : ""}
+      ${convFormHtml}
+    </div>
+  </article>`;
+}
+
+function renderRejectedRowHtml(d) {
   const id = String(d.id || "");
   const cardKey = `rejected:${id}`;
   const isEditing = activeEditKey === cardKey;
 
   if (isEditing) {
-    return `<article class="rw-card is-editing" data-rw-card="${escapeHtml(cardKey)}">
-      <div class="rw-inline-form" style="margin-top:0;border:none;padding:0;background:transparent">
+    return `<article class="doc-row is-editing" data-rw-card="${escapeHtml(cardKey)}">
+      <div class="inline-editor">
         <input type="text" data-field="proposal" value="${escapeHtml(d.proposal || "")}" placeholder="被否决方案简述" />
         <textarea rows="2" data-field="reason" placeholder="否决原因">${escapeHtml(d.reason || "")}</textarea>
-        <div class="rw-inline-actions">
-          <button class="btn btn-sm" type="button" data-rw-cancel-edit="1">取消</button>
-          <button class="btn btn-sm btn-dark" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
+        <div class="inline-editor-acts">
+          <button class="btn-quiet" type="button" data-rw-cancel-edit="1">取消</button>
+          <button class="btn-primary" style="height:28px;padding:0 12px;font-size:12px" type="button" data-rw-save-edit="${escapeHtml(cardKey)}">保存修改</button>
         </div>
       </div>
     </article>`;
   }
 
-  return `<article class="rw-card" data-rw-card="${escapeHtml(cardKey)}">
-    <div class="rw-card-top">
-      <span class="rw-card-meta">
-        <span class="rej-tag">已否决</span>
-        <span class="q-id">${escapeHtml(id.toUpperCase())}</span>
-        ${d.edited_by_user ? `<span class="pill neutral" style="font-size:10px">已审定</span>` : ""}
-      </span>
-      ${cardActionToolsHtml("rejected", id)}
+  const units = [reviewAnchorUnit(d.source_entry_ids)].filter(Boolean);
+  const tail = d.edited_by_user ? `<span class="meta-locked">已审定</span>` : `<span>AI</span>`;
+
+  return `<article class="doc-row ${d.edited_by_user ? "is-human-edited" : ""} ${linkedReviewKey === cardKey ? "is-linked" : ""}" data-rw-card="${escapeHtml(cardKey)}" data-prd-needle="${escapeHtml(d.proposal || "")}">
+    <div class="item-body">
+      <div class="item-top">
+        <div class="item-top-l">
+          <span class="badge badge-neutral">已否决</span>
+          <span class="mono">${escapeHtml(id.toUpperCase())}</span>
+        </div>
+        ${rowToolsHtml("rejected", id)}
+      </div>
+      <div class="item-title rej-prop">${escapeHtml(d.proposal || "")}</div>
+      ${d.reason ? `<p class="item-desc">原因：${escapeHtml(d.reason)}</p>` : ""}
+      ${buildOrphanProofMeta(units, tail)}
     </div>
-    <h4 class="rw-card-title">${escapeHtml(d.proposal || "")}</h4>
-    ${d.reason ? `<p class="rw-card-desc">原因：${escapeHtml(d.reason)}</p>` : ""}
-    ${(d.source_entry_ids && d.source_entry_ids.length) ? `<div class="r-refs">${hooks.entryRefChipsHtml(d.source_entry_ids)}</div>` : ""}
   </article>`;
 }
 
-function renderSectionHtml(secKey, title, count, itemsHtml, emptyMsg) {
-  return `<section class="rw-sec" data-rw-sec="${secKey}">
-    <div class="rw-sec-head">
-      <span class="rw-sec-title">${escapeHtml(title)} <span class="pill round neutral mono">${pad2(count)}</span></span>
+function renderSectionHtml(secKey, title, done, total, itemsHtml, emptyMsg) {
+  return `<section class="doc-sec rw-sec" data-rw-sec="${secKey}">
+    <div class="sec-head">
+      <div class="sec-head-l">
+        ${radialPieSvg(done, total)}
+        <h3 class="sec-title">${escapeHtml(title)}</h3>
+        <span class="sec-meta">${done}/${total}</span>
+      </div>
     </div>
-    <div class="rw-cards">${itemsHtml || `<div class="rw-empty">${escapeHtml(emptyMsg)}</div>`}</div>
+    <div class="row-list">${itemsHtml || `<div class="doc-empty">${escapeHtml(emptyMsg)}</div>`}</div>
   </section>`;
 }
 
-export function renderReviewWorkbench({ preserveActiveEdit = false } = {}) {
+/* ───────── Master Review Render (WS-Safe Active Edit DOM Preservation) ───────── */
+export function renderReviewWorkbench({ preserveActiveEdit = false, highlightNeedle = "" } = {}) {
   if (!isReviewMode()) return;
-  renderStatsBar();
+  renderClosingProgress();
   if (!summaryEditing || !preserveActiveEdit) {
     renderReviewSummary();
   }
-  renderReviewPrd();
+  renderReviewPrd(highlightNeedle);
 
   const container = $("rwSections");
   if (!container) return;
 
-  // Snapshot live DOM element of currently active card (editing / converting / owner popover)
-  // AND its active focus/caret so background WS analysis_updated pushes never interrupt user typing
   let preservedCardKey = "";
   if (preserveActiveEdit) {
     if (activeEditKey) preservedCardKey = activeEditKey;
@@ -566,53 +684,60 @@ export function renderReviewWorkbench({ preserveActiveEdit = false } = {}) {
   }
 
   const a = state.analysis || {};
-  const qs = a.open_questions || [];
-  const reqs = a.confirmed_requirements || [];
   const cs = a.code_conflicts || [];
+  const reqs = a.confirmed_requirements || [];
+  const qs = a.open_questions || [];
   const rj = a.rejected_decisions || [];
 
   const blocks = [];
-  if (rwTab === "all" || rwTab === "questions") {
+  if (rwTab === "all" || rwTab === "conflicts") {
+    const doneC = cs.filter((c) => c.edited_by_user).length;
     blocks.push(renderSectionHtml(
-      "questions",
-      "待确认追问（可一键转需求或转否决）",
-      qs.length,
-      qs.map(renderQuestionCardHtml).join(""),
-      "暂无待确认追问。",
+      "conflicts",
+      "代码与历史冲突",
+      doneC,
+      cs.length,
+      cs.map(renderConflictRowHtml).join(""),
+      "暂未发现代码或历史冲突风险。",
     ));
   }
   if (rwTab === "all" || rwTab === "reqs") {
+    const doneR = reqs.filter((r) => r.owner_type === "me" || r.owner_type === "other").length;
     blocks.push(renderSectionHtml(
       "reqs",
-      "已明确需求（点击归属标签快捷改人）",
+      "已明确需求（点击归属徽标改人）",
+      doneR,
       reqs.length,
-      reqs.map(renderRequirementCardHtml).join(""),
-      "暂无已明确需求，可将上方追问一键转为需求。",
+      reqs.map((r, i) => renderRequirementRowHtml(r, i)).join(""),
+      "暂无已明确需求，可将下方追问一键转为需求。",
     ));
   }
-  if (rwTab === "all" || rwTab === "conflicts") {
+  if (rwTab === "all" || rwTab === "questions") {
+    const doneQ = qs.filter((q) => q.resolved || q.converted_to).length;
     blocks.push(renderSectionHtml(
-      "conflicts",
-      "代码冲突与架构风险",
-      cs.length,
-      cs.map(renderConflictCardHtml).join(""),
-      "暂未发现代码冲突风险。",
+      "questions",
+      "待确认追问（可一键转需求或否决）",
+      doneQ,
+      qs.length,
+      qs.map(renderQuestionRowHtml).join(""),
+      "暂无待确认追问。",
     ));
   }
   if (rwTab === "all" || rwTab === "rejected") {
     blocks.push(renderSectionHtml(
       "rejected",
-      "已否决方案及原因",
+      "已否决方案",
       rj.length,
-      rj.map(renderRejectedCardHtml).join(""),
+      rj.length,
+      rj.map(renderRejectedRowHtml).join(""),
       "暂无已否决方案。",
     ));
   }
 
-  const prevScroll = $("rwSections").parentElement ? $("rwSections").parentElement.scrollTop : 0;
+  const leftScroller = container.closest(".rw-left");
+  const prevScroll = leftScroller ? leftScroller.scrollTop : 0;
   container.innerHTML = blocks.join("");
 
-  // Restore untouched live editing card node + focus/caret if background update arrived mid-edit
   if (savedEditEl && preservedCardKey) {
     const freshPlaceholder = container.querySelector(`[data-rw-card="${CSS.escape(preservedCardKey)}"]`);
     if (freshPlaceholder && freshPlaceholder.parentNode) {
@@ -620,16 +745,12 @@ export function renderReviewWorkbench({ preserveActiveEdit = false } = {}) {
       if (savedFocusEl && typeof savedFocusEl.focus === "function") {
         savedFocusEl.focus({ preventScroll: true });
         if (savedSelStart !== null && typeof savedFocusEl.setSelectionRange === "function") {
-          try {
-            savedFocusEl.setSelectionRange(savedSelStart, savedSelEnd);
-          } catch (_) {}
+          try { savedFocusEl.setSelectionRange(savedSelStart, savedSelEnd); } catch (_) {}
         }
       }
     }
   }
-  if ($("rwSections").parentElement) {
-    $("rwSections").parentElement.scrollTop = prevScroll;
-  }
+  if (leftScroller) leftScroller.scrollTop = prevScroll;
 }
 
 export function onReviewAnalysisUpdated(msg) {
@@ -637,9 +758,10 @@ export function onReviewAnalysisUpdated(msg) {
   if (!isReviewMode()) return;
   const isUserOwnEdit = Boolean(msg && msg.source === "user_edit");
   renderReviewWorkbench({ preserveActiveEdit: !isUserOwnEdit });
+  if (!isUserOwnEdit) pulsePrdSync("分析已刷新");
 }
 
-async function patchItem(cat, id, payload, okMsg) {
+async function patchItem(cat, id, payload, okMsg, needle = "") {
   try {
     const res = await api(`/api/analysis/items/${encodeURIComponent(cat)}/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -649,8 +771,10 @@ async function patchItem(cat, id, payload, okMsg) {
     if (typeof res.prd_markdown === "string") state.prd_markdown = res.prd_markdown;
     activeEditKey = "";
     activeOwnerPopId = "";
+    linkedReviewKey = `${cat}:${id}`;
     clearDeleteArm();
-    renderReviewWorkbench();
+    renderReviewWorkbench({ highlightNeedle: needle });
+    pulsePrdSync("已同步 PRD");
     hooks.renderAnalysis({ flip: false, syncLinks: false });
     if (okMsg) showToast(okMsg);
   } catch (e) {
@@ -667,11 +791,13 @@ async function submitInlineEdit(cardKey, cardEl) {
     return el ? el.value : undefined;
   };
   const payload = {};
+  let needle = "";
   if (cat === "question") {
     payload.priority = getVal("priority");
     payload.question = (getVal("question") || "").trim();
     payload.reason = (getVal("reason") || "").trim();
     payload.related_files = (getVal("related_files") || "").split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean);
+    needle = payload.question;
   } else if (cat === "requirement") {
     payload.module = (getVal("module") || "").trim();
     payload.owner_type = getVal("owner_type");
@@ -679,16 +805,19 @@ async function submitInlineEdit(cardKey, cardEl) {
     payload.content = (getVal("content") || "").trim();
     payload.owner_reason = (getVal("owner_reason") || "").trim();
     payload.related_files = (getVal("related_files") || "").split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean);
+    needle = payload.content;
   } else if (cat === "conflict") {
     payload.severity = getVal("severity");
     payload.title = (getVal("title") || "").trim();
     payload.detail = (getVal("detail") || "").trim();
     payload.file = (getVal("file") || "").trim();
+    needle = payload.title;
   } else if (cat === "rejected") {
     payload.proposal = (getVal("proposal") || "").trim();
     payload.reason = (getVal("reason") || "").trim();
+    needle = payload.proposal;
   }
-  await patchItem(cat, id, payload, "已保存修改并同步 PRD");
+  await patchItem(cat, id, payload, "已保存人工审定并同步右侧 PRD", needle);
 }
 
 async function submitQuestionConvert(qid, formEl) {
@@ -699,14 +828,17 @@ async function submitQuestionConvert(qid, formEl) {
     return el ? el.value.trim() : "";
   };
   const payload = { target };
+  let needle = "";
   if (target === "requirement") {
     payload.module = getVal("module") || "通用";
     payload.owner_type = getVal("owner_type") || "unassigned";
     payload.owner = getVal("owner");
     payload.content = getVal("content");
+    needle = payload.content;
   } else {
     payload.proposal = getVal("proposal");
     payload.reason = getVal("reason");
+    needle = payload.proposal;
   }
   try {
     const res = await api(`/api/analysis/questions/${encodeURIComponent(qid)}/convert`, {
@@ -716,7 +848,8 @@ async function submitQuestionConvert(qid, formEl) {
     if (res.analysis) state.analysis = res.analysis;
     if (typeof res.prd_markdown === "string") state.prd_markdown = res.prd_markdown;
     activeConvertState = null;
-    renderReviewWorkbench();
+    renderReviewWorkbench({ highlightNeedle: needle });
+    pulsePrdSync("已同步 PRD");
     hooks.renderAnalysis({ flip: false, syncLinks: false });
     showToast(target === "requirement" ? "已转为已明确需求并同步 PRD" : "已移入已否决方案并同步 PRD");
   } catch (e) {
@@ -731,8 +864,11 @@ export function initReviewWorkbench() {
       const b = e.target.closest("button[data-rwtab]");
       if (!b) return;
       rwTab = b.dataset.rwtab;
-      filterSeg.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-      positionSegThumb(filterSeg, true);
+      filterSeg.querySelectorAll("button").forEach((x) => {
+        const on = x === b;
+        x.setAttribute("aria-pressed", String(on));
+        x.setAttribute("aria-selected", String(on));
+      });
       renderReviewWorkbench();
     });
   }
@@ -743,8 +879,11 @@ export function initReviewWorkbench() {
       const b = e.target.closest("button[data-rw-prd-view]");
       if (!b) return;
       rwPrdView = b.dataset.rwPrdView;
-      prdSeg.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-      positionSegThumb(prdSeg, true);
+      prdSeg.querySelectorAll("button").forEach((x) => {
+        const on = x === b;
+        x.setAttribute("aria-pressed", String(on));
+        x.setAttribute("aria-selected", String(on));
+      });
       renderReviewPrd();
     });
   }
@@ -839,6 +978,28 @@ export function initReviewWorkbench() {
         submitQuestionConvert(submitConv.dataset.rwSubmitConvert, form);
         return;
       }
+
+      // Clicking a non-interactive part of a review row highlights & flashes its paired PRD item
+      const row = e.target.closest(".doc-row[data-prd-needle]");
+      if (row && !e.target.closest("button, input, textarea, select")) {
+        linkedReviewKey = row.dataset.rwCard || "";
+        sections.querySelectorAll(".doc-row.is-linked").forEach((el) => el.classList.remove("is-linked"));
+        row.classList.add("is-linked");
+        if (rwPrdView !== "preview") {
+          rwPrdView = "preview";
+          if (prdSeg) {
+            prdSeg.querySelectorAll("button").forEach((x) => {
+              const on = x.dataset.rwPrdView === "preview";
+              x.setAttribute("aria-pressed", String(on));
+              x.setAttribute("aria-selected", String(on));
+            });
+          }
+          renderReviewPrd(row.dataset.prdNeedle);
+        } else {
+          flashMatchingPrdLine(row.dataset.prdNeedle);
+        }
+        pulsePrdSync("已定位右侧 PRD");
+      }
     });
 
     sections.addEventListener("keydown", (e) => {
@@ -850,6 +1011,4 @@ export function initReviewWorkbench() {
       }
     });
   }
-
-  syncReviewToggleButton();
 }

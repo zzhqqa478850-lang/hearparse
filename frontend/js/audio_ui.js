@@ -48,23 +48,25 @@ function updateScopeTimer(now) {
   const str = formatElapsed(total);
   if (str !== vp.lastTimerStr) {
     vp.lastTimerStr = str;
-    $("scopeTimer").textContent = str;
+    const st = $("scopeTimer");
+    if (st) st.textContent = str;
+    const secs = Math.floor(Math.max(0, total) / 1000);
+    const hh = Math.floor(secs / 3600);
+    const mm = Math.floor((secs % 3600) / 60);
+    const ss = secs % 60;
+    const shortStr = hh > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
     const mt = $("miniTimer");
-    if (mt) {
-      const secs = Math.floor(Math.max(0, total) / 1000);
-      const hh = Math.floor(secs / 3600);
-      const mm = Math.floor((secs % 3600) / 60);
-      const ss = secs % 60;
-      const shortStr = hh > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
-      mt.textContent = shortStr;
-      const ct = $("compactTimer");
-      if (ct) ct.textContent = shortStr;
-    }
+    if (mt) mt.textContent = shortStr;
+    const ct = $("compactTimer");
+    if (ct) ct.textContent = shortStr;
+    const capT = $("capTimer");
+    if (capT) capT.textContent = shortStr;
   }
 }
 
 export function vpInit() {
   vp.canvas = $("vpCanvas");
+  if (!vp.canvas) return;
   vp.ctx = vp.canvas.getContext("2d");
   const resize = () => {
     const r = vp.canvas.getBoundingClientRect();
@@ -79,6 +81,14 @@ export function vpInit() {
   if ("ResizeObserver" in window) new ResizeObserver(resize).observe(vp.canvas);
   else window.addEventListener("resize", resize);
   resize();
+}
+
+export function invalidateAudioThemeCache() {
+  vp.colors = null;
+  akWave.pal = null;
+  if (vp.ctx) vpDraw(performance.now());
+  if (dockState.docked) drawMiniIslandWave(performance.now());
+  if (akWave.ctx && akWave.amp > 0.003) drawAkWave();
 }
 
 export function vpSetLevel(ch, pct) {
@@ -96,7 +106,7 @@ export function vpReset() {
   vp.elapsedMs = 0;
   vp.startedAt = performance.now();
   updateScopeTimer(performance.now());
-  $("vpIdle").hidden = vp.running;
+  if ($("vpIdle")) $("vpIdle").hidden = vp.running;
   vpDraw(performance.now());
 }
 
@@ -172,11 +182,13 @@ export function vpSetRunning(on) {
     updateScopeTimer(now);
     vpDraw(now);
   }
-  $("scopeTimer").classList.toggle("is-live", on);
-  $("liveBadge").textContent = on ? "收听中" : "待机";
-  $("liveBadge").classList.toggle("is-live", on);
-  $("drawerLiveTag").classList.toggle("is-live", on);
-  $("vpIdle").hidden = on || vp.hist.loopback.length > 0;
+  if ($("scopeTimer")) $("scopeTimer").classList.toggle("is-live", on);
+  if ($("liveBadge")) {
+    $("liveBadge").textContent = on ? "收听中" : "待机";
+    $("liveBadge").classList.toggle("is-live", on);
+  }
+  if ($("drawerLiveTag")) $("drawerLiveTag").classList.toggle("is-live", on);
+  if ($("vpIdle")) $("vpIdle").hidden = on || vp.hist.loopback.length > 0;
   if (typeof syncAutoDockOnAudio === "function") syncAutoDockOnAudio(on);
 }
 
@@ -277,17 +289,21 @@ function vpDraw() {
 
 export function renderPatchSummary() {
   const s = state.settings || {};
-  const eng = $("selAsrEngine").value || s.asr_engine || "sherpa-onnx";
-  const mod = $("selLocalModel").value || s.local_model || "sensevoice";
-  $("patchAsr").textContent = eng === "gemini" ? "Gemini 云端" : (mod === "firered" ? "FireRedASR" : "SenseVoice");
+  const eng = $("selAsrEngine")?.value || s.asr_engine || "sherpa-onnx";
+  const mod = $("selLocalModel")?.value || s.local_model || "sensevoice";
+  if ($("patchAsr")) {
+    $("patchAsr").textContent = eng === "gemini" ? "Gemini 云端" : (mod === "firered" ? "FireRedASR" : "SenseVoice");
+  }
 
   const priv = $("scopePrivacy");
-  if (eng === "gemini") {
-    priv.textContent = "Gemini 云端识别";
-    priv.classList.add("is-cloud");
-  } else {
-    priv.textContent = "本地离线 · 零上传";
-    priv.classList.remove("is-cloud");
+  if (priv) {
+    if (eng === "gemini") {
+      priv.textContent = "Gemini 云端识别";
+      priv.classList.add("is-cloud");
+    } else {
+      priv.textContent = "本地离线 · 零上传";
+      priv.classList.remove("is-cloud");
+    }
   }
 
   const lbSel = $("selLoopback");
@@ -296,18 +312,49 @@ export function renderPatchSummary() {
   const shortDev = rawName
     ? rawName.replace(/\(Realtek.*?Audio\)/i, "Realtek").replace(/\[Loopback\]/i, "").trim()
     : "系统默认";
-  $("patchDev").textContent = shortDev || "系统默认";
+  if ($("patchDev")) $("patchDev").textContent = shortDev || "系统默认";
+  hooks.syncShellStage();
 }
 
 export function syncChannelTiles() {
-  const lbOn = $("chkLoopback").checked;
-  const micOn = $("chkMic").checked;
-  const autoOn = $("chkAutoTrigger").checked;
-  $("stLoopback").textContent = lbOn ? "ON" : "OFF";
-  $("stMic").textContent = micOn ? "ON" : "OFF";
-  $("stAuto").textContent = autoOn ? "ON" : "OFF";
-  $("chRowLoop").classList.toggle("is-muted", !lbOn);
-  $("chRowMic").classList.toggle("is-muted", !micOn);
+  const lbOn = $("chkLoopback") ? $("chkLoopback").checked : true;
+  const micOn = $("chkMic") ? $("chkMic").checked : true;
+  const autoOn = $("chkAutoTrigger") ? $("chkAutoTrigger").checked : true;
+  if ($("stLoopback")) $("stLoopback").textContent = lbOn ? "ON" : "OFF";
+  if ($("stMic")) $("stMic").textContent = micOn ? "ON" : "OFF";
+  if ($("stAuto")) $("stAuto").textContent = autoOn ? "ON" : "OFF";
+  if ($("chRowLoop")) $("chRowLoop").classList.toggle("is-muted", !lbOn);
+  if ($("chRowMic")) $("chRowMic").classList.toggle("is-muted", !micOn);
+  const micBtn = $("btnCapMicToggle");
+  if (micBtn) {
+    micBtn.classList.toggle("is-muted", !micOn);
+    micBtn.title = micOn ? "点击静音我的麦克风采集" : "麦克风已静音 · 点击恢复采集";
+    micBtn.setAttribute("aria-pressed", String(!micOn));
+  }
+}
+
+export function toggleCapMic() {
+  const chk = $("chkMic");
+  if (!chk) return;
+  chk.checked = !chk.checked;
+  toggleChannel("mic");
+}
+
+export function updateCapsuleWave(channel, pct) {
+  if (reducedMotion()) return;
+  const btn = $("btnCapMicToggle");
+  if (!btn || btn.classList.contains("is-muted")) return;
+  const running = !!(state.audio && state.audio.running);
+  if (!running) return;
+  const bars = btn.querySelectorAll("i");
+  if (bars.length < 3) return;
+  const norm = Math.max(0.22, Math.min(1, Math.sqrt(Math.max(0, Math.min(100, pct)) / 100)));
+  if (channel === "loopback") {
+    bars[0].style.transform = `scaleY(${(0.24 + norm * 0.72).toFixed(2)})`;
+  } else {
+    bars[1].style.transform = `scaleY(${(0.28 + norm * 0.72).toFixed(2)})`;
+    bars[2].style.transform = `scaleY(${(0.22 + norm * 0.62).toFixed(2)})`;
+  }
 }
 
 /* ───────── Pipeline Rail · Dynamic Island Dual-Edge Spring ───────── */
@@ -537,9 +584,11 @@ export function initPipeIsland() {
 export function renderPipeline() {
   const set = (id, st, text, isPill) => {
     const el = $(id);
+    if (!el) return;
     el.dataset.state = st;
     el.classList.toggle("is-pill", !!isPill);
-    $(id + "State").textContent = text;
+    const stEl = $(id + "State");
+    if (stEl) stEl.textContent = text;
   };
   const audio = state.audio || {};
   const asr = state.asr || {};
@@ -651,10 +700,27 @@ export async function refreshDevices() {
 export function renderAudioButton() {
   const btn = $("btnToggleAudio");
   const running = !!(state.audio && state.audio.running);
-  btn.classList.toggle("is-live", running);
-  btn.querySelector(".lbl").textContent = running ? "停止收听" : "开始收听";
-  $("akTag").textContent = running ? "REC" : "IDLE";
-  btn.setAttribute("aria-pressed", String(running));
+  if (btn) {
+    btn.classList.toggle("is-live", running);
+    const lbl = btn.querySelector(".lbl");
+    if (lbl) lbl.textContent = running ? "停止收听" : "开始收听";
+    btn.setAttribute("aria-pressed", String(running));
+  }
+  if ($("akTag")) $("akTag").textContent = running ? "REC" : "IDLE";
+
+  // Floating live capsule (r5)
+  const cap = $("liveCapsule");
+  const capBtn = $("btnCapStop");
+  const capSq = $("capStopSq");
+  const capLbl = $("capStopLbl");
+  if (cap) cap.classList.toggle("is-stopped", !running);
+  if (capBtn) capBtn.classList.toggle("is-resume", !running);
+  if (capSq) capSq.hidden = !running;
+  if (capLbl) capLbl.textContent = running ? "停止" : "开始收听";
+
+  // Compact header indicator & strip
+  if ($("cmpLiveDot")) $("cmpLiveDot").hidden = !running;
+  if ($("cmpStageLbl")) $("cmpStageLbl").textContent = running ? "旁听中" : "待机";
   const cStrip = $("compactStrip");
   const cBtn = $("btnCompactListen");
   if (cStrip) cStrip.classList.toggle("is-live", running);
@@ -666,6 +732,8 @@ export function renderAudioButton() {
   vpSetRunning(running);
   renderPipeline();
   hooks.refreshGuide();
+  hooks.syncAuditStrip();
+  hooks.syncShellStage();
 }
 
 export function renderAsrStatus() {
@@ -676,17 +744,19 @@ export function renderAsrStatus() {
   const vadTag = (state.audio && state.audio.driver && state.audio.driver.startsWith("win"))
     ? (vadAvail ? "Silero VAD · " : "能量门限 · ")
     : "";
-  $("asrStatusText").textContent = `16 kHz · ${vadTag}${msg}`;
-  $("asrStatusText").dataset.state = st;
-  $("modalAsrStatus").textContent = msg;
+  if ($("asrStatusText")) {
+    $("asrStatusText").textContent = `16 kHz · ${vadTag}${msg}`;
+    $("asrStatusText").dataset.state = st;
+  }
+  if ($("modalAsrStatus")) $("modalAsrStatus").textContent = msg;
 
   const pct = Math.max(2, Math.min(100, asr.download_percent || 0)) + "%";
   const loading = st === "loading";
-  $("scopeProgressWrap").hidden = !loading;
-  $("asrProgressWrap").hidden = !loading;
+  if ($("scopeProgressWrap")) $("scopeProgressWrap").hidden = !loading;
+  if ($("asrProgressWrap")) $("asrProgressWrap").hidden = !loading;
   if (loading) {
-    $("scopeProgressBar").style.width = pct;
-    $("asrProgressBar").style.width = pct;
+    if ($("scopeProgressBar")) $("scopeProgressBar").style.width = pct;
+    if ($("asrProgressBar")) $("asrProgressBar").style.width = pct;
   }
   renderPatchSummary();
   renderPipeline();
@@ -774,17 +844,21 @@ export async function toggleChannel(channel) {
     if (channel === "mic") {
       if (!micOn) {
         vpSetLevel("mic", 0);
-        $("valMic").textContent = "0% · -∞ dB";
-        $("modalValMic").textContent = "0%";
-        $("meterMic").style.width = "0%";
+        if ($("valMic")) $("valMic").textContent = "0% · -∞ dB";
+        if ($("modalValMic")) $("modalValMic").textContent = "0%";
+        if ($("meterMic")) $("meterMic").style.width = "0%";
+        if ($("readyMicBar")) $("readyMicBar").style.width = "0%";
+        if ($("readyMicLbl")) $("readyMicLbl").textContent = "0%";
       }
       showToast(micOn ? "已开启麦克风采集" : "已静音麦克风（已丢弃未转写缓冲）");
     } else {
       if (!lbOn) {
         vpSetLevel("loopback", 0);
-        $("valLoopback").textContent = "0% · -∞ dB";
-        $("modalValLoop").textContent = "0%";
-        $("meterLoopback").style.width = "0%";
+        if ($("valLoopback")) $("valLoopback").textContent = "0% · -∞ dB";
+        if ($("modalValLoop")) $("modalValLoop").textContent = "0%";
+        if ($("meterLoopback")) $("meterLoopback").style.width = "0%";
+        if ($("readyLoopBar")) $("readyLoopBar").style.width = "0%";
+        if ($("readyLoopLbl")) $("readyLoopLbl").textContent = "0%";
       }
       showToast(lbOn ? "已开启对方声音采集" : "已静音对方声音（已丢弃未转写缓冲）");
     }
@@ -1025,7 +1099,7 @@ const dockState = {
 
 export function alignMiniIslandUnderRail() {
   const anchor = $("miniIslandAnchor");
-  const rail = $("pipeRail");
+  const rail = $("pipeRail") || $("stageLane");
   const dock = $("liveIslandDock");
   if (!anchor || !rail || !dock) return;
   if (window.innerWidth <= 1020) {

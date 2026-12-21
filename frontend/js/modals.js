@@ -19,15 +19,28 @@ export function renderProfile() {
   if (aEl && document.activeElement !== aEl) aEl.value = aliases;
   if (rEl && document.activeElement !== rEl) rEl.value = role;
 
-  $("lblMicChannel").textContent = name ? `${name}麦克风` : "我的麦克风";
-  $("modalMicLabel").textContent = name ? `CH-B · ${label}（本地麦克风）` : "CH-B · 我的声音（本地麦克风）";
-  $("optManualMe").textContent = label;
+  if ($("lblMicChannel")) $("lblMicChannel").textContent = name ? `${name}麦克风` : "我的麦克风";
+  if ($("modalMicLabel")) $("modalMicLabel").textContent = name ? `CH-B · ${label}（本地麦克风）` : "CH-B · 我的声音（本地麦克风）";
+  if ($("optManualMe")) $("optManualMe").textContent = label;
   const myChar = name ? Array.from(name)[0] : "我";
+  const displayPair = name ? (role ? `${name} · ${role}` : name) : "";
   if ($("rpOptMeName")) $("rpOptMeName").textContent = label;
   if ($("rpOptMeAv")) $("rpOptMeAv").textContent = myChar;
   if (typeof hooks.syncRolePickerUI === "function") hooks.syncRolePickerUI(false);
-  $("meAvatar").textContent = myChar;
-  $("mePillLabel").textContent = name ? (role ? `${name} · ${role}` : name) : "设置身份";
+  if ($("meAvatar")) $("meAvatar").textContent = myChar;
+  if ($("mePillLabel")) $("mePillLabel").textContent = displayPair || "设置身份";
+  if ($("railMeAv")) $("railMeAv").textContent = myChar;
+  if ($("railMeName")) $("railMeName").textContent = name || "身份";
+  if ($("obMeName")) $("obMeName").textContent = displayPair || "我（未设置）";
+  if ($("launchMeName")) $("launchMeName").textContent = displayPair || "我";
+  if ($("readyMeAv")) $("readyMeAv").textContent = myChar;
+  if ($("readyMeTitle")) $("readyMeTitle").textContent = displayPair || "未设置身份";
+  if ($("readyMeSub")) {
+    $("readyMeSub").textContent = name
+      ? `${aliases ? `别名：${aliases} · ` : ""}麦克风自动标为「${label}」，需求自动分拣归我/他人`
+      : "设置姓名与别名后，麦克风发言自动标为本人，需求自动分拣归我/他人";
+  }
+  hooks.syncShellStage();
 }
 
 export async function saveProfile() {
@@ -49,19 +62,26 @@ export function renderWorkspace() {
   const path = state.current_workspace || "";
   const name = state.workspace_name || (path ? path.split(/[\\/]/).filter(Boolean).pop() : "");
   const tbEl = $("tbWsName");
-  tbEl.textContent = name || "未选择工作区";
-  tbEl.classList.toggle("is-empty", !name);
+  if (tbEl) {
+    tbEl.textContent = name || "未选择工作区";
+    tbEl.classList.toggle("is-empty", !name);
+  }
 
   const pw = $("patchWs");
-  pw.textContent = name || "未选择";
-  pw.classList.toggle("is-empty", !name);
+  if (pw) {
+    pw.textContent = name || "未选择";
+    pw.classList.toggle("is-empty", !name);
+  }
 
-  $("modalWsName").textContent = name || "未选择";
-  $("modalWsPath").textContent = path || "选择后将在该目录创建 .meeting-copilot/ 同步协议文件夹";
-  $("prdPathFoot").textContent = name ? `${name} / docs / PRD_draft.md` : "docs / PRD_draft.md";
+  if ($("modalWsName")) $("modalWsName").textContent = name || "未选择";
+  if ($("modalWsPath")) $("modalWsPath").textContent = path || "选择后将在该目录创建 .meeting-copilot/ 同步协议文件夹";
+  if ($("prdPathFoot")) $("prdPathFoot").textContent = name ? `${name} / docs / PRD_draft.md` : "docs / PRD_draft.md";
 
-  $("recentWs").innerHTML = (state.recent_workspaces || []).map((p) => `<option value="${escapeHtml(p)}"></option>`).join("");
+  if ($("recentWs")) {
+    $("recentWs").innerHTML = (state.recent_workspaces || []).map((p) => `<option value="${escapeHtml(p)}"></option>`).join("");
+  }
   renderWorkspaceMeta();
+  hooks.syncShellStage();
 }
 
 export function renderWorkspaceMeta() {
@@ -201,21 +221,51 @@ export async function rebuildMemoryLedger() {
   }
 }
 
-export async function openHistoryRefModal(archiveId) {
+export async function openHistoryRefModal(archiveId = "") {
   const aid = String(archiveId || "").trim();
-  if (!aid) return;
-  const modal = $("historyRefModal");
-  const titleEl = $("historyRefTitle");
   const metaEl = $("historyRefMeta");
   const bodyEl = $("historyRefBody");
-  if (!modal || !bodyEl) return;
+  if (!bodyEl) return;
 
-  if (titleEl) titleEl.textContent = "历史会议原结论";
+  hooks.openEvidenceDrawer("history");
+
+  if (!state.current_workspace) {
+    if (metaEl) metaEl.textContent = "memory_ledger.json · 未选择工作区";
+    bodyEl.innerHTML = `<div class="code-state-box">请先选择项目工作区，即可只读回溯往期会议的拍板结论与已否决方案。</div>`;
+    return;
+  }
+
+  if (!aid) {
+    if (metaEl) metaEl.textContent = "memory_ledger.json · 近期归档索引";
+    bodyEl.innerHTML = `<div class="code-state-box">正在加载历史归档列表…</div>`;
+    try {
+      const res = await api("/api/sessions/archives");
+      const list = Array.isArray(res.archives) ? res.archives : [];
+      if (!list.length) {
+        bodyEl.innerHTML = `<div class="code-state-box">当前工作区暂无历史归档记录。会议归档后会自动生成跨会议决策账本。</div>`;
+        return;
+      }
+      bodyEl.innerHTML = `<div class="hist-head"><strong>历史会议决策账本（${list.length} 场）</strong><span>点击任意会议回看只读拍板与否决结论</span></div>` +
+        list.slice(0, 15).map((it) => {
+          const id = escapeHtml(it.id || "");
+          const title = escapeHtml(it.title || it.id || "历史会议");
+          const dt = escapeHtml(it.archived_at || "");
+          const rCnt = Number(it.requirement_count || 0);
+          const cCnt = Number(it.conflict_count || 0);
+          return `<button class="hist-pick-row" type="button" data-open-history-ref="${id}">
+            <strong>${title}</strong>
+            <span class="mono">${dt} · ${rCnt} 拍板 / ${cCnt} 冲突</span>
+          </button>`;
+        }).join("");
+    } catch (e) {
+      bodyEl.innerHTML = `<div class="code-state-box is-err">${escapeHtml(e.message || "加载历史归档失败")}</div>`;
+    }
+    return;
+  }
+
+  ui.activeHistoryId = aid;
   if (metaEl) metaEl.textContent = `正在加载归档 ${aid}…`;
   bodyEl.innerHTML = `<div class="code-state-box">正在只读加载历史归档决策…</div>`;
-  modal.classList.add("open");
-  modal.setAttribute("aria-hidden", "false");
-  setTimeout(() => { const b = $("historyRefCloseBtn"); if (b) b.focus(); }, 40);
 
   try {
     const params = new URLSearchParams({ archive_id: aid });
@@ -226,48 +276,61 @@ export async function openHistoryRefModal(archiveId) {
       bodyEl.innerHTML = `<div class="code-state-box">未在当前历史决策账本中找到该归档（可能已被删除）。</div>`;
       return;
     }
-    if (titleEl) titleEl.textContent = detail.meeting_title || aid;
-    if (metaEl) metaEl.textContent = `${detail.meeting_date || "未知日期"} · 归档 ${detail.archive_id}`;
+    const meetingTitle = detail.meeting_title || aid;
+    const meetingDate = detail.meeting_date || "未知日期";
+    if (metaEl) metaEl.textContent = `${meetingDate} · 归档 ${detail.archive_id}`;
     const rej = Array.isArray(detail.rejected) ? detail.rejected : [];
     const reqs = Array.isArray(detail.requirements) ? detail.requirements : [];
-    const sections = [];
+    const sections = [
+      `<div class="hist-head">
+        <div class="hist-head-row">
+          <strong>${escapeHtml(meetingTitle)}</strong>
+          <button class="btn-quiet" type="button" onclick="openHistoryRefModal('')">全部归档</button>
+        </div>
+        <span>${escapeHtml(meetingDate)} · 归档 ${escapeHtml(detail.archive_id)} · 只读回溯</span>
+      </div>`
+    ];
     if (rej.length) {
-      sections.push(`<div class="hist-detail-sec"><div class="hist-detail-sec-t">已否决方案（${rej.length}）</div>${rej.map((d) =>
-        `<div class="hist-detail-item is-rej">` +
-          `<div class="hist-detail-item-head"><span class="rej-tag">已否决</span><strong>${escapeHtml(d.summary || "")}</strong></div>` +
-          (d.reason ? `<p class="hist-detail-reason">原因：${escapeHtml(d.reason)}</p>` : "") +
+      sections.push(`<div class="hist-group-lbl">已否决方案（${rej.length}）</div>${rej.map((d) =>
+        `<div class="hist-row is-rej">` +
+          `<span class="badge badge-conflict">已否决</span>` +
+          `<div class="item-title">${escapeHtml(d.summary || "")}</div>` +
+          (d.reason ? `<p class="item-desc">原因：${escapeHtml(d.reason)}</p>` : "") +
           (d.related_files && d.related_files.length ? hooks.chipsHtml(d.related_files) : "") +
         `</div>`
-      ).join("")}</div>`);
+      ).join("")}`);
     }
     if (reqs.length) {
-      sections.push(`<div class="hist-detail-sec"><div class="hist-detail-sec-t">已拍板结论（${reqs.length}）</div>${reqs.map((r) =>
-        `<div class="hist-detail-item">` +
-          `<div class="hist-detail-item-head"><span class="pill green" style="font-size:10px">${escapeHtml(r.module || "通用")}</span><strong>${escapeHtml(r.summary || "")}</strong></div>` +
-          (r.reason ? `<p class="hist-detail-reason">备注：${escapeHtml(r.reason)}</p>` : "") +
+      sections.push(`<div class="hist-group-lbl">已拍板结论（${reqs.length}）</div>${reqs.map((r) =>
+        `<div class="hist-row">` +
+          `<span class="badge badge-ok">${escapeHtml(r.module || "通用")}</span>` +
+          `<div class="item-title">${escapeHtml(r.summary || "")}</div>` +
+          (r.reason ? `<p class="item-desc">备注：${escapeHtml(r.reason)}</p>` : "") +
           (r.related_files && r.related_files.length ? hooks.chipsHtml(r.related_files) : "") +
         `</div>`
-      ).join("")}</div>`);
+      ).join("")}`);
     }
-    bodyEl.innerHTML = sections.length
+    bodyEl.innerHTML = sections.length > 1
       ? sections.join("")
-      : `<div class="code-state-box">该历史归档暂未记录已拍板需求或已否决方案。</div>`;
+      : `${sections[0]}<div class="code-state-box">该历史归档暂未记录已拍板需求或已否决方案。</div>`;
   } catch (e) {
     bodyEl.innerHTML = `<div class="code-state-box is-err">${escapeHtml(e.message || "加载历史归档失败")}</div>`;
   }
 }
 
 export function closeHistoryRefModal() {
-  const modal = $("historyRefModal");
-  if (!modal) return;
-  modal.classList.remove("open");
-  modal.setAttribute("aria-hidden", "true");
+  hooks.closeEvidenceDrawer();
 }
 
 export function renderLinkedRepos() {
   const hasWs = !!state.current_workspace;
   const list = Array.isArray(state.linked_repos) ? state.linked_repos : [];
   const enabledCnt = list.filter((r) => r && r.enabled).length;
+  const tbBadge = $("tbLinkedBadge");
+  if (tbBadge) {
+    tbBadge.hidden = !hasWs || enabledCnt <= 0;
+    tbBadge.textContent = enabledCnt > 0 ? `+${enabledCnt} 关联仓` : "";
+  }
 
   const hintEl = $("linkedReposHint");
   if (hintEl) {
@@ -600,19 +663,22 @@ export function renderAgentStatus() {
   const connected = !!st.connected;
   const runner = state.ai_runner || {};
   const readyDef = runner.ready_default || {};
-  $("agentDot").className = "ag-dot " + (st.status || "waiting");
-  $("agentStatusText").textContent = st.message || "等待 AI 助手接入";
+  if ($("agentDot")) $("agentDot").className = "ag-dot " + (st.status || "waiting");
+  if ($("agentStatusText")) $("agentStatusText").textContent = st.message || "等待 AI 助手接入";
   const actEl = $("agentActText");
   if (actEl) actEl.textContent = connected ? "管理" : (readyDef.available ? "秒连" : "接入");
   const nameEl = $("agentName");
-  const nm = connected
-    ? (st.agent_name || "AI 助手")
-    : (readyDef.available ? `就绪 · ${readyDef.label}` : (st.agent_name ? `${st.agent_name} (离线)` : "尚未接入"));
-  nameEl.textContent = nm;
-  nameEl.classList.toggle("is-empty", !connected && !readyDef.available);
+  if (nameEl) {
+    const nm = connected
+      ? (st.agent_name || "AI 助手")
+      : (readyDef.available ? `就绪 · ${readyDef.label}` : (st.agent_name ? `${st.agent_name} (离线)` : "尚未接入"));
+    nameEl.textContent = nm;
+    nameEl.classList.toggle("is-empty", !connected && !readyDef.available);
+  }
   renderAiLiveBar();
   hooks.renderPipeline();
   hooks.refreshGuide();
+  hooks.syncShellStage();
 }
 
 
@@ -740,13 +806,21 @@ export function switchSettingsTab(tab, animate = true) {
   positionSegThumb($("settingsSeg"), animate);
 }
 
-export function openSettingsModal(tab = "ws") {
+export function openSettingsModal(tab = "ws", focusId = "") {
   settingsReturnFocus = document.activeElement;
   const el = $("settingsModal");
   el.classList.add("open");
   el.setAttribute("aria-hidden", "false");
   switchSettingsTab(tab, false);
-  requestAnimationFrame(() => positionSegThumb($("settingsSeg"), false));
+  requestAnimationFrame(() => {
+    positionSegThumb($("settingsSeg"), false);
+    if (focusId) {
+      const target = $(focusId);
+      if (target && typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  });
   setTimeout(() => $("settingsCloseBtn").focus(), 40);
 }
 
@@ -949,6 +1023,10 @@ export async function loadArchivesList(countOnly = false) {
     seArchives = res.archives || [];
     state.archive_count = seArchives.length;
     if ($("archTabCount")) $("archTabCount").textContent = String(seArchives.length);
+    if ($("railHistCnt")) {
+      $("railHistCnt").hidden = seArchives.length <= 0;
+      $("railHistCnt").textContent = String(seArchives.length);
+    }
     if (!countOnly || seTab === "archives") renderArchivesList();
   } catch (e) {
     if (!countOnly) showToast("读取历史归档失败：" + e.message, "err");

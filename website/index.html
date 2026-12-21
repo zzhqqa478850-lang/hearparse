@@ -1,526 +1,731 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>听析 HearParse — 开会听需求，实时查代码</title>
-  <meta name="description" content="听析是免机器人、全离线的本地代码级会议副驾：实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式联查多仓库代码与跨会议历史记忆，2–4 秒预警冲突与 P0 追问，会后审定台一键拍板导出 PRD，并通过本地只读 MCP 一键接入 Antigravity / DeepSeek Harness / Cursor / Claude 等客户端直接写代码。" />
-  <meta name="theme-color" content="#e6ebf2" />
-  <meta property="og:title" content="听析 HearParse — 开会听需求，实时查代码" />
+  <title>听析 HearParse · 开会听需求，实时查代码</title>
+  <meta name="description" content="专为研发打造的本地代码级会议副驾。免机器人进会，边听会议边只读核对多仓库代码与历史拍板，当场抓冲突、列追问，散会通过本地只读 MCP 一键接入本机 AI 写代码。" />
+  <meta name="theme-color" content="#060708" />
+  <meta property="og:title" content="听析 HearParse v1.4 · 开会听需求，实时查代码" />
   <meta property="og:description" content="免机器人、全离线的本地代码级会议副驾。多仓库只读联查、跨会议历史冲突预警、原话时间戳溯源，支持本地只读 MCP 一键接入主流 AI 编辑器。" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="assets/shots/app-overview.webp" />
+  <meta property="og:url" content="https://zzhqqa478850-lang.github.io/hearparse/" />
+  <meta property="og:image" content="https://zzhqqa478850-lang.github.io/hearparse/assets/icons/hearparse-512.png" />
+  <link rel="canonical" href="https://zzhqqa478850-lang.github.io/hearparse/" />
   <link rel="icon" href="assets/icons/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="assets/icons/hearparse-512.png" />
-  <link rel="preload" as="image" href="assets/shots/app-overview.webp" />
   <link rel="stylesheet" href="styles.css" />
-  <style>/* finesse · register=brand · design-language=apple · apple-mode=editorial */</style>
   <script src="site.config.js"></script>
   <script src="releases.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <canvas id="ambientCanvas" class="ambient-bg" aria-hidden="true"></canvas>
-  <div class="ambient-grid" aria-hidden="true"></div>
-  <div class="ambient-grain" aria-hidden="true"></div>
-  <a class="skip" href="#main">跳到正文</a>
+  <a class="sr-only skip-link" href="#main">跳到正文</a>
 
-  <!-- ============ 顶部导航 ============ -->
-  <header class="nav" id="nav">
-    <div class="nav-inner">
-      <a class="brand" href="#top" aria-label="听析 HearParse 首页">
-        <img src="assets/icons/hearparse-mark-256.png" alt="" width="28" height="28" />
-        <span class="brand-name">听析</span><span class="brand-latin">HearParse</span>
+  <!-- 52px Resend 烟熏玻璃吸顶导航栏 -->
+  <header class="site-nav" id="siteNav">
+    <div class="wrap nav-inner">
+      <a class="nav-brand" href="#top" aria-label="听析 HearParse 返回顶部">
+        <img src="assets/icons/hearparse-mark-256.png" alt="" width="22" height="22" />
+        <span class="nav-brand-name">听析</span>
+        <span class="nav-brand-en">· HearParse</span>
       </a>
 
-      <div class="island" id="island" aria-hidden="true">
-        <span class="island-tag"><b class="t-listen">听</b><b class="t-speak">说</b></span>
-        <canvas class="island-wave" id="islandWave" width="120" height="22"></canvas>
-        <span class="island-label" id="islandLabel"></span>
-      </div>
-
       <nav class="nav-links" aria-label="主导航">
-        <a href="#how">工作原理</a>
-        <a href="#features">功能</a>
-        <a href="#faq">常见问题</a>
-        <a href="#contact">联系反馈</a>
-        <a role="link" aria-disabled="true" data-gh-link="repo" class="gh-link is-pending" title="发布页将在正式上线时开放">GitHub</a>
-        <a class="pill pill-sm" href="#download">下载</a>
+        <a class="nav-link" href="#ch-live">实时查库</a>
+        <a class="nav-link" href="#ch-review">审定与 MCP</a>
+        <a class="nav-link" href="#privacy">隐私架构</a>
+        <a class="nav-link" href="#download">下载</a>
       </nav>
+
+      <div class="nav-actions">
+        <a class="nav-gh" href="https://github.com/zzhqqa478850-lang/hearparse" target="_blank" rel="noopener noreferrer" data-gh-link="repo" aria-label="访问 GitHub 开源仓库" title="GitHub 开源仓库">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22" />
+          </svg>
+        </a>
+        <a class="btn btn-glass btn-nav" href="#download">免费下载 <span class="tabular" data-rel="version-short">v1.4</span> <span class="btn-chevron" aria-hidden="true">›</span></a>
+      </div>
     </div>
   </header>
 
   <main id="main">
-    <!-- ============ 首屏 ============ -->
+    <!-- ================================================================
+         1. 左对齐 Hero + Resend 动图式自动演进交互工作台
+         ================================================================ -->
     <section class="hero" id="top" aria-labelledby="heroTitle">
-      <div class="wrap hero-copy">
-        <p class="hero-kicker">听析 HearParse <span data-rel="version">1.3</span></p>
-        <h1 id="heroTitle">开会听需求，<br />实时查代码。</h1>
-        <p class="hero-lead">
-          听析是免机器人、全离线的本地代码级会议副驾。实时旁听飞书、钉钉、腾讯会议等语音通话，以严格只读方式联查多仓库代码与历史会议记忆——2–4 秒预警冲突与 P0 追问，散会通过本地 MCP 一键接入你的 AI 编辑器直接写代码。
-        </p>
-        <div class="hero-cta">
-          <a class="pill pill-lg" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest/download/HearParse-1.3.0-win-x64-Setup.exe" data-dl="primary" id="heroDownload">
-            <span data-dl-label>下载 Windows 版</span>
+      <div class="wrap">
+        <div class="hero-head">
+          <a class="hero-kicker hero-rise" href="#download">
+            <span class="hero-kicker-dot" aria-hidden="true"></span>
+            <span><span class="mono" data-rel="version-full">v1.4.0</span> 已发布 · Windows 本地离线版 →</span>
           </a>
-          <a class="link-more" href="#how">看它如何在会上抓冲突<span aria-hidden="true"> ›</span></a>
+
+          <h1 class="hero-title hero-rise" id="heroTitle">
+            开会听需求，<br />
+            <span class="hero-title-soft">实时查代码。</span>
+          </h1>
+
+          <p class="hero-lead hero-rise">
+            专为研发打造的本地代码级会议副驾。免机器人进会，边听会议边只读核对多仓库代码与历史拍板，散会一键接入本机 AI 写代码。
+          </p>
+
+          <div class="hero-cta hero-rise">
+            <a class="btn btn-glass" id="heroDownloadBtn" data-dl="primary" href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-Setup.exe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+              <span>下载 Windows 版（<span class="tabular" data-rel="version-full">v1.4.0</span>）</span>
+              <span class="btn-chevron" aria-hidden="true">›</span>
+            </a>
+            <a class="text-cta" href="#sandboxStage">观看实时演示 ↓</a>
+          </div>
         </div>
-        <p class="hero-meta" id="heroMeta">
-          <span data-rel="version-full">v1.3.0</span><i aria-hidden="true">·</i><span data-rel="setup-size">217 MB</span><i aria-hidden="true">·</i><span>Windows 10 / 11</span><i aria-hidden="true">·</i><span>免费 · AGPL-3.0 开源</span>
-        </p>
-      </div>
 
-      <figure class="hero-shot wrap-wide">
-        <div class="window">
-          <div class="window-bar" aria-hidden="true">
-            <img src="assets/icons/hearparse-mark-256.png" alt="" width="16" height="16" />
-            <span>听析 HearParse</span>
-            <span class="win-ctl"><i></i><i></i><i></i></span>
-          </div>
-          <img class="window-img" src="assets/shots/app-overview.webp" width="1440" height="900"
-               alt="听析桌面端主界面：左侧是对话气泡形式的实时转写，中间是待向对方追问的问题，右侧是代码冲突预警和已明确的需求列表。" />
-        </div>
-        <figcaption class="shot-note">听析 HearParse v1.3 界面截图（脱敏演示数据）：支持多仓库只读联查、跨会议历史冲突预警、#编号·mm:ss 时间戳溯源，以及本地 MCP 一键接入 AI 编辑器。</figcaption>
-      </figure>
-    </section>
+        <!-- 动图式自动演进 + 随时可点击接管的 v1.4 工作台 -->
+        <div class="sb-stage hero-rise" id="sandboxStage">
+          <div class="sb-vessel" id="sbVessel">
+            <div class="sb-reel-progress" aria-hidden="true"><div class="sb-reel-fill" id="sbReelFill"></div></div>
 
-    <!-- ============ 声音不出电脑 ============ -->
-    <div class="dark-stage" id="darkStage">
-    <section class="dark" id="privacy" aria-labelledby="privacyTitle">
-      <div class="wrap">
-        <h2 id="privacyTitle">声音不出电脑，代码只读不改。</h2>
-        <p class="dark-lead">
-          离线语音模型与端点检测已内置在安装包里，断网也能双路实时转写，原始录音不落盘、不上传。代码检索与本地 IDE 跳转均锁死在当前工作区内，业务源码全程零改动风险。
-        </p>
-      </div>
+            <div class="sb" id="sandboxRoot" data-theme="dark" role="region" aria-label="听析 v1.4 实时演进工作台演示（脱敏模拟数据）">
+              <div class="sb-bar">
+                <div class="sb-ws">
+                  <span class="sb-ws-name mono">order-core</span>
+                  <span class="sb-ws-meta">+2 仓 · 只读</span>
+                </div>
 
-      <div class="scope wrap-wide" role="img" aria-label="双路声纹示意：上方蓝色是会议里对方的声音，下方绿色是你自己的麦克风。">
-        <div class="scope-head" aria-hidden="true">
-          <span class="ch ch-a"><i></i>CH-A 对方声音</span>
-          <span class="ch ch-b"><i></i>CH-B 我的麦克风</span>
-          <span class="scope-tag">本地离线 · 代码只读</span>
-        </div>
-        <canvas id="scopeCanvas" class="scope-canvas" width="1200" height="260" aria-hidden="true"></canvas>
-      </div>
+                <div class="sb-tabs" id="sbTabs" role="tablist" aria-label="切换演示工作台视图">
+                  <span class="sb-pill-slider" id="sbTabSlider" aria-hidden="true"></span>
+                  <button class="sb-tab is-active" type="button" role="tab" aria-selected="true" data-sb-mode="live">会中双栏</button>
+                  <button class="sb-tab" type="button" role="tab" aria-selected="false" data-sb-mode="review">审定台</button>
+                  <button class="sb-tab" type="button" role="tab" aria-selected="false" data-sb-mode="mcp">MCP 接入</button>
+                </div>
 
-      <dl class="facts wrap">
-        <div><dt>226 MB</dt><dd>离线语音模型，安装即用</dd></div>
-        <div><dt>&lt; 1 秒</dt><dd>500+ 文件项目增量索引刷新</dd></div>
-        <div><dt>0</dt><dd>默认上传的音频与源码改动</dd></div>
-      </dl>
-    </section>
-    </div>
+                <div class="sb-tools">
+                  <button class="sb-btn is-playing" type="button" id="sbReelToggle" aria-pressed="true">
+                    <span class="sb-reel-dot" aria-hidden="true"></span>
+                    <span id="sbReelLabel">自动演示</span>
+                  </button>
+                  <div class="sb-theme-seg" id="sbThemeSeg" role="group" aria-label="切换沙盒主题">
+                    <span class="sb-theme-slider" id="sbThemeSlider" aria-hidden="true"></span>
+                    <button class="sb-theme-opt is-active" type="button" data-sb-theme="dark" aria-pressed="true">暗色</button>
+                    <button class="sb-theme-opt" type="button" data-sb-theme="light" aria-pressed="false">暖纸面</button>
+                  </div>
+                </div>
+              </div>
 
-    <!-- ============ 工作原理 ============ -->
-    <section class="how" id="how" aria-labelledby="howTitle">
-      <div class="wrap">
-        <h2 id="howTitle" class="sec-title">四步，从隐身旁听到审定交稿。</h2>
-      </div>
+              <!-- 3C 单行实时监听条 -->
+              <div class="sb-ticker" id="sbTicker" hidden>
+                <div class="sb-ticker-body">
+                  <span class="sb-dot-live" aria-hidden="true"></span>
+                  <span class="mono" id="sbTickerTime">04:22</span>
+                  <span class="sb-ticker-text" id="sbTickerText">产品 · 陈敏：老订单如果取消的话，前端直接调 cancel 接口把 order_item 明细行物理删了就行吧？</span>
+                </div>
+                <button class="sb-text-btn" type="button" id="sbTickerTrace">看原话抽屉 →</button>
+              </div>
 
-      <div class="rail-sticky">
-        <nav class="rail" id="rail" aria-label="工作步骤">
-          <span class="rail-hl" id="railHl" aria-hidden="true"></span>
-          <ol>
-            <li><a href="#step-1" data-step="1" aria-current="step">收听</a></li>
-            <li><a href="#step-2" data-step="2">转写</a></li>
-            <li><a href="#step-3" data-step="3">分析</a></li>
-            <li><a href="#step-4" data-step="4">成文</a></li>
-          </ol>
-        </nav>
-      </div>
+              <!-- 视图 1：会中 55/45 双栏 + 证据抽屉原地接管 -->
+              <div class="sb-panel" id="sbPanelLive">
+                <div class="sb-meet-head">
+                  <div class="sb-meet-title">
+                    <strong>订单取消接口与优惠券退回评审</strong>
+                    <span class="mono" style="font-size:10.5px;color:var(--sb-ink-3);" id="sbStageStamp">快检初判中</span>
+                  </div>
+                  <div class="sb-meet-meta">
+                    <span class="tabular" id="sbCounts">冲突 2 · 追问 3 · 需求 4 · 否决 2</span>
+                    <button class="sb-text-btn" type="button" id="sbTickerToggle" aria-expanded="false">监听条</button>
+                  </div>
+                </div>
 
-      <div class="steps wrap">
-        <article class="step" id="step-1" data-step="1">
-          <div class="step-copy">
-            <p class="step-no">01</p>
-            <h3>免机器人，同时听两路声音</h3>
-            <p>直接内录电脑播放的对方声音与本地麦克风，无需虚拟声卡，也不往会议室拉机器人。</p>
-            <p class="step-aside">收听 6 秒后声纹面板自动收进顶部小胶囊（上蓝为对方、下绿为你）；支持全局热键 <code>Ctrl+Alt+L</code> 一键启停，会中随时单独开关通道与自动分析。</p>
-          </div>
-          <div class="step-media media-island">
-            <img src="assets/shots/app-island-pill.webp" width="350" height="36" loading="lazy"
-                 alt="收进顶部的黑色小胶囊：左侧是计时，中间是上蓝下绿的声音柱，右侧是快速分析、展开和停止按钮。" />
-          </div>
-        </article>
+                <div class="sb-split" id="sbSplit">
+                  <div class="sb-col sb-col-left" id="sbLeftCol"></div>
+                  <div class="sb-col sb-col-right" id="sbRightCol"></div>
 
-        <article class="step" id="step-2" data-step="2">
-          <div class="step-copy">
-            <p class="step-no">02</p>
-            <h3>离线精准断句，自动学你的项目黑话</h3>
-            <p>内置 <code>Silero VAD</code> 双通道端点检测与 <code>SenseVoice-Small</code> 本地识别，长停顿不易切碎句子。工作区增量索引会自动提取项目表名、Model 与 API 路径词生成深度热词（支持单条屏蔽与自定义补充），专治研发术语与中英混说听错。</p>
-          </div>
-          <div class="step-media media-card">
-            <img src="assets/shots/app-transcript.webp" width="444" height="639" loading="lazy"
-                 alt="实时语音流：对方的发言是左侧灰色气泡，我的发言是右侧蓝色气泡，中间一条是手动补充。" />
-          </div>
-        </article>
+                  <div class="sb-capsule" id="sbCapsule" aria-label="悬浮收听状态条">
+                    <span class="sb-dot-live" aria-hidden="true"></span>
+                    <span>收听中</span>
+                    <span class="mono">05:14</span>
+                    <button class="sb-cap-btn" type="button" id="sbOpenTxBtn">转写</button>
+                  </div>
+                </div>
+              </div>
 
-        <article class="step" id="step-3" data-step="3">
-          <div class="step-copy">
-            <p class="step-no">03</p>
-            <h3>多仓联查 + 跨会记忆，当场抓冲突</h3>
-            <p>支持挂载多个关联只读业务仓（关联仓零写入），同步对照历史会议决策账本与当前源码。</p>
-            <p class="step-aside">API 模式下 2–4 秒先凭增量索引秒出预警卡片，推翻往期拍板或重提已否决方案自动标红回溯；点击 <code>[alias]/path:line</code> 源码标签可就地只读预览，或一键跳进本地 IDE 对应行。</p>
-          </div>
-          <div class="step-media media-card">
-            <img src="assets/shots/app-conflicts.webp" width="418" height="295" loading="lazy"
-                 alt="代码冲突卡片：高风险——手机号字段在 OrderSchema 中为明文输出；警告——同步接口查询 30 万行会触发网关超时。" />
-          </div>
-        </article>
+              <!-- 视图 2：会后审定台 -->
+              <div class="sb-panel" id="sbPanelReview" hidden>
+                <div class="sb-review-grid">
+                  <div class="sb-review-left" id="sbReviewLeft"></div>
+                  <div class="sb-review-right" id="sbReviewRight"></div>
+                </div>
+              </div>
 
-        <article class="step" id="step-4" data-step="4">
-          <div class="step-copy">
-            <p class="step-no">04</p>
-            <h3>审定台拍板 + MCP 一键直连写代码</h3>
-            <p>停录进入宽屏两栏审定台修改归属、追问转需求/否决并导出带 <code>#编号 · mm:ss</code> 溯源的 PRD；内置本地只读 MCP Server 与 <code>hearparse-mcp.exe</code>，支持在设置页一键写入 Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude 等客户端，附带 4 张快捷提示词卡片，散会直接开工。</p>
-          </div>
-          <div class="step-media media-card">
-            <img src="assets/shots/app-reqs.webp" width="418" height="333" loading="lazy"
-                 alt="已明确需求列表：按归我、他人、待认领分类，底部是导出 PRD 到 docs 目录的按钮。" />
-          </div>
-        </article>
-      </div>
-    </section>
+              <!-- 视图 3：一键 MCP 接入 -->
+              <div class="sb-panel" id="sbPanelMcp" hidden>
+                <div class="sb-mcp-view" id="sbMcpView"></div>
+              </div>
 
-    <!-- ============ 功能 ============ -->
-    <section class="features" id="features" aria-labelledby="featTitle">
-      <div class="wrap">
-        <h2 id="featTitle" class="sec-title">开会时不挡屏，<br />散会时直接交稿。</h2>
-      </div>
-
-      <div class="bento wrap-wide">
-        <article class="tile tile-hero">
-          <div class="tile-copy">
-            <h3>收听自动收起，更支持贴边伴随。</h3>
-            <p>开始收听约 6 秒后，主示波器收进顶部灵动岛；边看共享屏幕或 IDE 时，一键切入贴右满高的 &lt;480px 窄屏伴随模式并置顶，新 P0 追问与高危冲突自动高亮；停录切入审定台时自动恢复宽屏并取消置顶。</p>
-          </div>
-          <img src="assets/shots/app-live-island.webp" width="1440" height="900" loading="lazy"
-               alt="收听中的听析：声纹面板已收进顶部黑色胶囊，下方转写、追问、冲突三栏完整显示。" />
-        </article>
-
-        <article class="tile tile-agents">
-          <h3>本地只读 MCP 一键接入，散会直连写代码</h3>
-          <p>自动扫描本机 6 大 AI 客户端并一键安全写入（自动备份 <code>.hearparse.bak</code>），支持 Stdio / HTTP 双通道与 4 张快捷提示词；同时托管本机 CLI 与直连 API / Ollama。</p>
-          <ul class="agent-list" aria-label="支持的 AI 引擎与 MCP 客户端">
-            <li>Antigravity</li><li>DeepSeek Harness</li><li>Cursor</li><li>Windsurf</li><li>Claude Code</li><li>Ollama</li>
-          </ul>
-        </article>
-
-        <article class="tile tile-who">
-          <h3>跨会议历史记忆，推翻往期拍板秒预警</h3>
-          <p>零向量库自动提炼历史决策账本，重提已否决方案或推翻旧结论即时标红溯源；原话附带 <code>#编号 · mm:ss</code> 连续时间戳证据链。</p>
-          <div class="who-demo" aria-hidden="true">
-            <span class="b b-other">退款单这次改成同步阻塞扣款吧。</span>
-            <span class="b b-me">⚠️ 推翻往期拍板（12-10 支付定版会）· 原话 #18 · 03:42</span>
-          </div>
-        </article>
-
-        <article class="tile tile-workflow">
-          <h3>全局热键与历史归档</h3>
-          <p>按需开启应急热键，不切回窗口也能一键启停；旧会议随时归档、恢复或清空开新会。</p>
-          <div class="hotkey-demo" aria-hidden="true">
-            <div class="hotkey-keys">
-              <kbd>Ctrl</kbd><i>+</i><kbd>Alt</kbd><i>+</i><kbd>L</kbd>
+              <!-- 自动演进分镜条（点任意帧或内容立即接管手动体验） -->
+              <div class="sb-foot-hint">
+                <span id="sbReelStatus">自动循环演进中，点击任意代码路径或标签即可接管</span>
+                <div class="sb-reel-beats" role="group" aria-label="切换演示分镜">
+                  <button class="sb-beat-btn is-active" type="button" data-reel-beat="0">01 快检预警</button>
+                  <button class="sb-beat-btn" type="button" data-reel-beat="1">02 慢检补行号</button>
+                  <button class="sb-beat-btn" type="button" data-reel-beat="2">03 源码抽屉</button>
+                  <button class="sb-beat-btn" type="button" data-reel-beat="3">04 历史溯源</button>
+                  <button class="sb-beat-btn" type="button" data-reel-beat="4">05 审定成稿</button>
+                </div>
+              </div>
             </div>
-            <ul class="hotkey-meta">
-              <li><span>双路通道</span><b>会中独立开关</b></li>
-              <li><span>快慢双通道</span><b>停顿即时预警</b></li>
-              <li><span>归档 / 新会</span><b>随时保存恢复</b></li>
-            </ul>
+            <div class="sb-bottom-fade" aria-hidden="true"></div>
           </div>
-        </article>
-
-        <article class="tile tile-ai-panel">
-          <div class="tile-copy">
-            <h3>点开即看源码，<br />一键跳进本地 IDE。</h3>
-            <p>所有卡片源码标签均支持「应用内只读预览」与「在本地 IDE 中打开并定位行号」双动作，兼容 VS Code、Cursor、Windsurf、IDEA、PyCharm 与自定义命令，后端路径沙箱严防越界。</p>
-          </div>
-          <img src="assets/shots/app-ai-connect.webp" width="720" height="732" loading="lazy"
-               alt="接入 AI 助手弹窗：支持本机 CLI 免 Key 后台托管、直连 API 与 Ollama 以及手动复制三种模式，并显示只读核对工作区代码说明。" />
-        </article>
-
-        <article class="tile tile-offline">
-          <div class="tile-copy">
-            <h3>多仓库联合只读索引，<br />越用越懂你的系统。</h3>
-            <p>支持主工作区挂载多个关联只读仓（关联仓零写入），增量索引跨仓提取符号、路由与表结构并融合深度热词；所有路径均受沙箱白名单保护，绝不越权。</p>
-          </div>
-          <img src="assets/shots/app-settings.webp" width="640" height="686" loading="lazy"
-               alt="设置面板：本地模型显示 SenseVoice-Small 已内置离线。" />
-        </article>
-
-        <article class="tile tile-fact">
-          <p class="fact-big">免费</p>
-          <p>核心代码基于 AGPL-3.0 开源（含 81 项自动化单测与四重 CI 门禁），个人与团队免费下载，无需注册、无时长限制。</p>
-        </article>
+        </div>
       </div>
     </section>
 
-    <!-- ============ 下载 ============ -->
-    <section class="download" id="download" aria-labelledby="dlTitle">
+    <!-- ================================================================
+         2. 信任数据与核心对比条（单行 1px 细线 4 列横带）
+         ================================================================ -->
+    <section class="metric-band" aria-label="核心指标">
       <div class="wrap">
-        <h2 id="dlTitle" class="sec-title">下载听析</h2>
-        <p class="dl-sub">
-          <span data-rel="version-full">v1.3.0</span> · <span data-rel="date">2026-12-17</span> 发布
-          <a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明 ›</a>
-        </p>
+        <div class="metric-grid" data-reveal>
+          <div class="metric-cell">
+            <span class="metric-val">0</span>
+            <span class="metric-lbl">机器人进会，WASAPI 双路本地采集零尴尬</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-val">2–4s</span>
+            <span class="metric-lbl">快检秒抛冲突预警，慢检异步补齐精确行号</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-val">100%</span>
+            <span class="metric-lbl">源码与关联仓严格只读，路径沙箱防穿越</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-val">AGPL-3.0</span>
+            <span class="metric-lbl">核心代码公开可审计，无时长限制与会员绑架</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         3. Chapter 1：Resend 底部融黑 + 实时流式动图双卡
+         ================================================================ -->
+    <section class="chapter" id="ch-live" aria-labelledby="ch1Title">
+      <div class="wrap">
+        <div class="chapter-head" data-reveal>
+          <div class="chapter-tag">
+            <span class="dot-red" aria-hidden="true"></span>
+            <span class="mono">01</span>
+            <span>· 会中实时查库</span>
+          </div>
+          <h2 class="chapter-title" id="ch1Title">别等散会查代码，<br />才发现需求改不了。</h2>
+          <p class="chapter-lead">
+            录音笔只记流水账，听析把持久化增量符号索引与跨会议历史账本直接带进会场，讨论到哪张表、哪个接口，冲突与边界当场流式现形。
+          </p>
+        </div>
+
+        <div class="resend-grid-2" data-reveal>
+          <article class="resend-card">
+            <div>
+              <h3>多仓库只读联查</h3>
+              <p>主工作区挂载多个关联只读仓，索引统一收进主仓，关联仓零写入。快检 2–4 秒初判，慢检原地补齐 <span class="mono">[alias]/path:line</span> 精确行号并支持一键跳 IDE。</p>
+            </div>
+            <div class="feed-stage" aria-label="多仓库实时核验流">
+              <div class="feed-list" id="repoFeedList"></div>
+            </div>
+          </article>
+
+          <article class="resend-card">
+            <div>
+              <h3>跨会议历史决策账本</h3>
+              <p>纯 JSON 维护 <span class="mono">memory_ledger.json</span>，零向量库开销。推翻往期拍板或重提已否决方案时实时预警，后端强制白名单校验 <span class="mono">archive_id</span> 杜绝幻觉。</p>
+            </div>
+            <div class="feed-stage" aria-label="历史决策防幻觉实时核验流">
+              <div class="feed-list" id="ledgerFeedList"></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         4. Chapter 2：Resend 招牌 MCP 双窗自动联动演进循环
+         ================================================================ -->
+    <section class="chapter" id="ch-review" aria-labelledby="ch2Title">
+      <div class="wrap">
+        <div class="chapter-head" data-reveal>
+          <div class="chapter-tag">
+            <span class="dot-amber" aria-hidden="true"></span>
+            <span class="mono">02</span>
+            <span>· 会后审定与直连开工</span>
+          </div>
+          <h2 class="chapter-title" id="ch2Title">散会拍板即开工，<br />无缝喂给你的 AI 编辑器。</h2>
+          <p class="chapter-lead">
+            在审定台修改归属、升格实墨锁定并生成带行号的 <span class="mono">PRD_draft.md</span>，通过本地只读 MCP 一键直连本机 6 大 AI 客户端，无需复制粘贴长篇纪要。
+          </p>
+        </div>
+
+        <div data-reveal>
+          <div class="mcp-stage" id="mcpLoopStage">
+            <div class="mcp-pane">
+              <div>
+                <div class="mcp-pane-head">
+                  <strong>本地 AI 编辑器</strong>
+                  <span class="mono" id="mcpClientBadge">Cursor / Claude Code</span>
+                </div>
+                <div class="mcp-anim-body" id="mcpLeftBody"></div>
+              </div>
+              <div class="mono" style="font-size:10.5px;color:var(--ink-meta);padding-top:10px;border-top:1px solid var(--line-subtle);">
+                自动备份 .hearparse.bak · 4 张开箱快捷提示词
+              </div>
+            </div>
+
+            <div class="mcp-bridge" aria-hidden="true">
+              <div class="mcp-bridge-line"></div>
+              <span class="mcp-bridge-pill">MCP · 127.0.0.1</span>
+            </div>
+
+            <div class="mcp-pane">
+              <div>
+                <div class="mcp-pane-head">
+                  <strong>听析 HearParse · 只读响应</strong>
+                  <span class="mono" id="mcpToolLatency">hearparse-mcp.exe</span>
+                </div>
+                <div class="mcp-anim-body" id="mcpRightBody"></div>
+              </div>
+              <div class="mono" style="font-size:10.5px;color:var(--ink-meta);padding-top:10px;border-top:1px solid var(--line-subtle);">
+                5 只读工具 · 零文件写入 · 实墨锁定防覆盖
+              </div>
+            </div>
+          </div>
+
+          <div class="mcp-scenario-bar">
+            <div class="mcp-sc-tabs" role="tablist" aria-label="切换 MCP 联动场景">
+              <button class="mcp-sc-btn is-active" type="button" data-mcp-sc="0">01 拉取我的待办</button>
+              <button class="mcp-sc-btn" type="button" data-mcp-sc="1">02 核验冲突行号</button>
+              <button class="mcp-sc-btn" type="button" data-mcp-sc="2">03 查历史拍板</button>
+            </div>
+            <div class="mcp-clients-strip mono">
+              <span>Antigravity</span><span>·</span>
+              <span>DeepSeek Harness</span><span>·</span>
+              <span>Cursor</span><span>·</span>
+              <span>Windsurf</span><span>·</span>
+              <span>Claude Desktop</span><span>·</span>
+              <span>Claude Code</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         5. Chapter 3：Resend 铣削图标 3 卡桌面工艺带
+         ================================================================ -->
+    <section class="chapter" id="ch-craft" aria-labelledby="ch3Title">
+      <div class="wrap">
+        <div class="chapter-head" data-reveal>
+          <div class="chapter-tag">
+            <span class="dot-silver" aria-hidden="true"></span>
+            <span class="mono">03</span>
+            <span>· 为真实开会打磨的桌面工艺</span>
+          </div>
+          <h2 class="chapter-title" id="ch3Title">极低打扰，<br />贴在共享屏幕和 IDE 旁边。</h2>
+          <p class="chapter-lead">
+            原生 WebView2 桌面壳加零构建链前端，从双路采集到键盘面板全部按高频工具标准克制打磨，平时安静退场，关键时刻 0ms 响应。
+          </p>
+        </div>
+
+        <div class="craft-grid-3" data-reveal>
+          <article class="craft-card">
+            <div>
+              <span class="craft-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v2"/></svg>
+              </span>
+              <h3>免机器人 WASAPI 双路离线内录</h3>
+              <p>直接采集扬声器对方声音与本地麦克风，内置 SenseVoice-Small（~226 MB）与 Silero VAD，兼容飞书、钉钉、腾讯会议，离线识别零时长限制。</p>
+            </div>
+            <div class="craft-meta">16kHz · CH-A / CH-B · 音频不落盘</div>
+          </article>
+
+          <article class="craft-card">
+            <div>
+              <span class="craft-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M7 9h3M7 13h4"/></svg>
+              </span>
+              <h3>&lt;480px 贴边伴随与 0ms Ctrl+K</h3>
+              <p>宽屏 55/45 双栏 + 证据抽屉原地接管；共享屏幕一键切置顶贴边窄窗，搭配全局热键 <span class="mono">Ctrl+Alt+L</span>、0ms 动作面板与暗色/暖纸面双主题。</p>
+            </div>
+            <div class="craft-meta">Ctrl+K · Ctrl+Alt+L · 1A / 1B 双主题</div>
+          </article>
+
+          <article class="craft-card">
+            <div>
+              <span class="craft-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M8 9l3 3-3 3M13 15h3"/><rect x="3" y="4" width="18" height="16" rx="2"/></svg>
+              </span>
+              <h3>复用本机 AI CLI / API / Ollama</h3>
+              <p>零二次会员订阅。免 Key 托管已登录的 Antigravity / Claude Code / Codex / Gemini CLI，支持 DeepSeek 等兼容 API，也可连本地 Ollama 断网运行。</p>
+            </div>
+            <div class="craft-meta">CLI 免 Key · BYOK API · 本地 Ollama</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         6. 隐私与本地安全架构带
+         ================================================================ -->
+    <section class="privacy-band" id="privacy" aria-labelledby="privacyTitle">
+      <div class="wrap">
+        <div class="chapter-head" data-reveal>
+          <div class="chapter-tag">
+            <span class="dot-silver" aria-hidden="true"></span>
+            <span class="mono">SECURITY</span>
+            <span>· 本地回环与严格只读边界</span>
+          </div>
+          <h2 class="chapter-title" id="privacyTitle">声音留在你的电脑，<br />代码永远只读不改。</h2>
+          <p class="chapter-lead">
+            架构评审涉及核心表结构与私有源码，听析将进程监听、路径沙箱与 MCP 只读权限全部写死在开源代码中，每一道边界都可公开审计。
+          </p>
+        </div>
+
+        <div class="sec-arch-wrap" data-reveal>
+          <div class="arch-panel">
+            <div class="arch-panel-head">
+              <strong>本地回环节点流向</strong>
+              <span class="mono">127.0.0.1 · Read-Only</span>
+            </div>
+
+            <div class="wave-strip" aria-hidden="true">
+              <div class="wave-meta">
+                <span>WASAPI 双路内存声纹（零落盘）</span>
+                <span class="mono">SenseVoice + Silero VAD</span>
+              </div>
+              <svg class="wave-svg" id="privacyWaveSvg" viewBox="0 0 460 28" preserveAspectRatio="none">
+                <line class="wave-axis" x1="0" y1="14" x2="460" y2="14" />
+                <path class="wave-path-a" id="wavePathA" d="M0,14 Q58,7 115,14 T230,14 T345,14 T460,14" />
+                <path class="wave-path-b" id="wavePathB" d="M0,14 Q58,20 115,14 T230,14 T345,14 T460,14" />
+              </svg>
+            </div>
+
+            <svg class="arch-diagram" viewBox="0 0 520 356" role="img" aria-label="听析本地回环与只读安全架构图：WASAPI 双路音频在内存中由 SenseVoice-Small 与 Silero VAD 离线转写不落盘，多仓库只读路径沙箱拦截越界访问，本地 MCP 仅绑定 127.0.0.1 并校验 Host 与 Origin 防 DNS Rebinding">
+              <rect class="arch-svg-zone" x="12" y="12" width="496" height="260" rx="10" />
+              <text class="arch-svg-accent" x="26" y="34">LOCAL LOOPBACK ONLY · 127.0.0.1</text>
+
+              <rect class="arch-svg-box" x="28" y="50" width="212" height="72" rx="8" />
+              <text class="arch-svg-title" x="44" y="75">WASAPI 双路本地采集</text>
+              <text class="arch-svg-sub" x="44" y="95">SenseVoice-Small + Silero VAD</text>
+              <text class="arch-svg-sub" x="44" y="111">内存流转识别 · 音频零落盘</text>
+
+              <rect class="arch-svg-box" x="280" y="50" width="212" height="72" rx="8" />
+              <text class="arch-svg-title" x="296" y="75">多仓库只读路径沙箱</text>
+              <text class="arch-svg-sub" x="296" y="95">拦截 ../ 与软链逃逸 (403)</text>
+              <text class="arch-svg-sub" x="296" y="111">业务代码与关联仓零写入</text>
+
+              <path class="arch-svg-line" d="M 134 122 L 134 156 L 260 156" />
+              <path class="arch-svg-line" d="M 386 122 L 386 156 L 260 156" />
+              <path class="arch-svg-arrow" d="M 260 156 L 260 172" />
+
+              <rect class="arch-svg-box" x="28" y="174" width="464" height="82" rx="8" />
+              <text class="arch-svg-title" x="44" y="199">本地回环内核 &amp; 只读 MCP Server</text>
+              <text class="arch-svg-sub" x="44" y="220">仅绑定 127.0.0.1 · Host / Origin 防 DNS Rebinding</text>
+              <text class="arch-svg-sub" x="44" y="238">严格 5 只读工具 + 可选 Bearer Token · 零写入权限</text>
+
+              <path class="arch-svg-arrow" d="M 260 256 L 260 290" />
+              <rect class="arch-svg-box" x="28" y="292" width="464" height="52" rx="8" />
+              <text class="arch-svg-title" x="44" y="314">用户自选 AI 引擎（无第三方中转服务器）</text>
+              <text class="arch-svg-sub" x="44" y="332">本机 CLI / 本地 Ollama（100% 断网） / 自填密钥兼容 API</text>
+            </svg>
+          </div>
+
+          <div class="sec-constraints">
+            <div class="sec-constraint">
+              <div class="sec-constraint-top">
+                <h3>仅监听 127.0.0.1 本地回环</h3>
+                <span class="mono">LOOPBACK</span>
+              </div>
+              <p>内置服务与 Streamable HTTP 端点严格绑定回环地址，拒绝局域网与外部访问；端口冲突仅在本机自动顺延。</p>
+            </div>
+
+            <div class="sec-constraint">
+              <div class="sec-constraint-top">
+                <h3>原始音频内存流转零落盘</h3>
+                <span class="mono">OFFLINE ASR</span>
+              </div>
+              <p>内置离线 SenseVoice-Small 与 Silero VAD，音频帧仅在内存完成断句与转写，默认不写入任何录音文件。</p>
+            </div>
+
+            <div class="sec-constraint">
+              <div class="sec-constraint-top">
+                <h3>MCP 防重绑定且严格只读</h3>
+                <span class="mono">READ-ONLY</span>
+              </div>
+              <p>校验 Host / Origin 防 DNS Rebinding，支持一键总开关与可选 Bearer Token，5 个工具均零文件写入、零命令执行。</p>
+            </div>
+
+            <div class="sec-constraint">
+              <div class="sec-constraint-top">
+                <h3>81 项单元测试与 4 项 CI 透明门禁</h3>
+                <span class="mono">AGPL-3.0</span>
+              </div>
+              <p>每次提交自动通过 pytest（81 项）、9 模块 ES Modules 无环校验、Spec 一致性与 Open-Core 公开仓净库干跑；可选匿名心跳支持一键关闭。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         7. 极简下载收口区 + SmartScreen + 下一站投票 + FAQ
+         ================================================================ -->
+    <section class="download-band" id="download" aria-labelledby="downloadTitle">
+      <div class="wrap">
+        <div class="chapter-head" data-reveal>
+          <h2 class="chapter-title" id="downloadTitle">下一场需求评审，<br />带上懂代码的副驾。</h2>
+          <p class="chapter-lead">
+            听析 <span class="mono" data-rel="version-full">v1.4.0</span> 现已支持 Windows 10 1809+ / Windows 11（64 位）。安装包内置离线模型与 <span class="mono">hearparse-mcp.exe</span>，免 Python 环境开箱即用。
+          </p>
+        </div>
+
         <p class="os-hint" id="osHint" hidden></p>
-      </div>
 
-      <div class="dl-grid wrap-wide" id="dlGrid">
-        <!-- Windows -->
-        <article class="dl-card" data-os="win" id="dlWin">
-          <header class="dl-head">
-            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-            <h3>Windows</h3>
-            <span class="dl-badge" data-dl-status>可下载</span>
-          </header>
-          <p class="dl-req" data-dl-req>Windows 10 1809+ / Windows 11 · x64</p>
-
-          <div class="dl-actions">
-            <a class="pill pill-lg pill-block" data-asset="setup" href="../release/HearParse-1.3.0-win-x64-Setup.exe" download="HearParse-1.3.0-win-x64-Setup.exe">
-              下载安装版<span class="pill-meta" data-asset-meta="setup">.exe · 217 MB</span>
-            </a>
-            <a class="pill-ghost pill-block" data-asset="portable" href="../release/HearParse-1.3.0-win-x64-portable.zip" download="HearParse-1.3.0-win-x64-portable.zip">
-              便携版 · 免安装<span class="pill-meta" data-asset-meta="portable">.zip · 240 MB</span>
-            </a>
-          </div>
-
-          <div class="hash-list" aria-label="SHA-256 校验值">
-            <div class="hash" data-hash="setup">
-              <span class="hash-name">安装版 SHA-256</span>
-              <code class="hash-val" data-hash-val>506be44107afa996bdb8921524f6c35aece98241dd6ae43b743b4fb0d08f978d</code>
-              <button class="copy" type="button" data-copy>复制</button>
+        <div class="dl-grid" data-reveal>
+          <article class="dl-card dl-card-rec">
+            <div>
+              <div class="dl-card-top">
+                <h3>Windows 安装版</h3>
+                <span class="dl-badge">推荐 · 免管理员</span>
+              </div>
+              <p class="dl-sub">一键安装到当前用户目录，旧版可直接覆盖升级，完整保留全部工作区配置与历史归档。</p>
+              <div class="dl-file-meta mono">
+                <span data-asset-name="setup">HearParse-1.4.0-win-x64-Setup.exe</span>
+                <span>·</span>
+                <span data-asset-meta="setup">216.75 MB</span>
+              </div>
             </div>
-            <div class="hash" data-hash="portable">
-              <span class="hash-name">便携版 SHA-256</span>
-              <code class="hash-val" data-hash-val>47d545e89f1ed54b5ab2dfc7d29fba2ac1f7c706c8f3d41b5122d426ac74884c</code>
-              <button class="copy" type="button" data-copy>复制</button>
+
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <a class="btn btn-solid" data-asset="setup" href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-Setup.exe" download="HearParse-1.4.0-win-x64-Setup.exe">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+                <span>下载安装版（.exe · 216.75 MB）</span>
+              </a>
+              <div class="dl-hash-box" data-hash="setup">
+                <span class="dl-hash-val" data-hash-val title="SHA-256 校验值">a9f29ad1f98c3dcf867ccfff782ff29f146cff61d9c22b990ffd9195e4a8a6d2</span>
+                <button class="copy-btn" type="button" data-copy data-copy-value="a9f29ad1f98c3dcf867ccfff782ff29f146cff61d9c22b990ffd9195e4a8a6d2">复制 SHA-256</button>
+              </div>
             </div>
-          </div>
-        </article>
+          </article>
 
-        <!-- macOS -->
-        <article class="dl-card is-planned" data-os="mac" id="dlMac">
-          <header class="dl-head">
-            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M1 19h22"/></svg>
-            <h3>macOS</h3>
-            <span class="dl-badge" data-dl-status>即将推出</span>
-          </header>
-          <p class="dl-req" data-dl-req>Apple 芯片与 Intel · 后续规划中</p>
-          <p class="dl-soon">macOS 原生内录（ScreenCaptureKit）正在后续路线图中推进，欢迎在 GitHub 仓库点击 Watch 订阅新版本发布通知。</p>
-        </article>
-
-        <!-- Linux -->
-        <article class="dl-card is-planned" data-os="linux" id="dlLinux">
-          <header class="dl-head">
-            <svg class="os-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>
-            <h3>Linux</h3>
-            <span class="dl-badge" data-dl-status>即将推出</span>
-          </header>
-          <p class="dl-req" data-dl-req>x64 · AppImage / deb · 规划中</p>
-          <p class="dl-soon">Linux 版计划支持 PipeWire / PulseAudio 内录并以 AppImage 和 deb 格式分发，正在规划中。</p>
-        </article>
-      </div>
-
-      <div class="wrap">
-        <details class="smartscreen" id="smartscreenTip">
-          <summary>第一次打开时提示「Windows 已保护你的电脑」怎么办？</summary>
-          <div class="ss-body">
-            <p>当前版本暂时还没有购买代码签名证书，所以 Windows 会把它当成「未知发布者」。确认文件来自本站或 GitHub 后：</p>
-            <ol>
-              <li>在提示窗口里点 <b>更多信息</b>；</li>
-              <li>再点 <b>仍要运行</b>。</li>
-            </ol>
-            <p>想确认文件没有被改动过，可以在下载目录打开 PowerShell，运行下面这行命令，把结果和上面的 SHA-256 对比：</p>
-            <div class="cmd">
-              <code id="hashCmd">Get-FileHash .\HearParse-1.3.0-win-x64-Setup.exe -Algorithm SHA256</code>
-              <button class="copy" type="button" data-copy-target="hashCmd">复制</button>
+          <article class="dl-card">
+            <div>
+              <div class="dl-card-top">
+                <h3>Windows 便携版</h3>
+                <span class="dl-badge dl-badge-muted">免安装 · 零注册表</span>
+              </div>
+              <p class="dl-sub">绿色压缩包，解压到任意目录双击 <span class="mono">HearParse.exe</span> 即可运行，适合受限电脑或随身迁移。</p>
+              <div class="dl-file-meta mono">
+                <span data-asset-name="portable">HearParse-1.4.0-win-x64-portable.zip</span>
+                <span>·</span>
+                <span data-asset-meta="portable">240.12 MB</span>
+              </div>
             </div>
+
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <a class="btn btn-glass" data-asset="portable" href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-portable.zip" download="HearParse-1.4.0-win-x64-portable.zip">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+                <span>下载便携版（.zip · 240.12 MB）</span>
+              </a>
+              <div class="dl-hash-box" data-hash="portable">
+                <span class="dl-hash-val" data-hash-val title="SHA-256 校验值">5014a1f1258ae7184705ee4600badf8636b02ccc370adccbd0991fd76d825f3b</span>
+                <button class="copy-btn" type="button" data-copy data-copy-value="5014a1f1258ae7184705ee4600badf8636b02ccc370adccbd0991fd76d825f3b">复制 SHA-256</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- SmartScreen 透明说明 -->
+        <details class="smartscreen" id="smartscreenTip" data-reveal>
+          <summary>
+            <span>Windows 首次运行提示「Windows 已保护你的电脑」？查看 SmartScreen 透明说明</span>
+            <span class="smartscreen-hint mono">SHA-256 校验 ∨</span>
+          </summary>
+          <div class="smartscreen-body">
+            <p>
+              听析为个人独立开源项目，暂未购置商业 EV 代码签名证书，因此首次打开会提示“未知发布者”。全部核心源码基于 AGPL-3.0 公开可审计；确认文件来自官方 Releases 页面并与 <a class="inline-link" href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-gh-link="sha256sums">SHA256SUMS.txt</a> 核对一致后，点击「更多信息 → 仍要运行」即可，或直接克隆仓库从源码运行。
+            </p>
+            <div class="smartscreen-cmd">
+              <code id="hashCmd">Get-FileHash .\HearParse-1.4.0-win-x64-Setup.exe -Algorithm SHA256</code>
+              <button class="copy-btn" type="button" id="hashCmdCopy" data-copy data-copy-value="Get-FileHash .\HearParse-1.4.0-win-x64-Setup.exe -Algorithm SHA256">复制命令</button>
+            </div>
+            <p style="margin-top:9px;font-size:12px;">
+              完整官方校验清单：<a class="inline-link mono" href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-gh-link="sha256sums">SHA256SUMS.txt ↗</a>
+            </p>
           </div>
         </details>
-      </div>
-    </section>
 
-    <!-- ============ 系统要求 + 常见问题 ============ -->
-    <section class="faq" id="faq" aria-labelledby="faqTitle">
-      <div class="wrap faq-grid">
-        <div class="req">
-          <h2 class="sec-title sec-title-sm">系统要求</h2>
-          <dl class="req-list">
-            <div><dt>系统</dt><dd>Windows 10 1809 及以上 / Windows 11，64 位</dd></div>
-            <div><dt>内存</dt><dd>建议 8 GB 及以上</dd></div>
-            <div><dt>磁盘</dt><dd>安装后约 480 MB</dd></div>
-            <div><dt>运行组件</dt><dd>Microsoft Edge WebView2（Windows 11 已自带）</dd></div>
-            <div><dt>声音</dt><dd>任意扬声器或耳机 + 一个麦克风</dd></div>
-          </dl>
+        <!-- 下一站需求投票 -->
+        <div class="vote-block" id="roadmap" data-reveal>
+          <div class="vote-head">
+            <h3>投票决定听析下一站</h3>
+            <p>直达 GitHub Issues 点赞或留言，票数最高的方向优先排期。</p>
+          </div>
+          <div class="vote-list">
+            <a class="vote-row" href="https://github.com/zzhqqa478850-lang/hearparse/issues?q=is%3Aissue+macOS" target="_blank" rel="noopener noreferrer">
+              <div class="vote-row-main">
+                <strong>macOS 原生音频版</strong>
+                <span>Apple 芯片与 Intel Mac 原生系统音频内录与桌面壳</span>
+              </div>
+              <span class="vote-row-cta">GitHub 投票 →</span>
+            </a>
+
+            <a class="vote-row" href="https://github.com/zzhqqa478850-lang/hearparse/issues?q=is%3Aissue+Notion+OR+Jira+OR+%E9%A3%9E%E4%B9%A6" target="_blank" rel="noopener noreferrer">
+              <div class="vote-row-main">
+                <strong>飞书 · Notion · Jira 同步</strong>
+                <span>审定台拍板的需求与冲突结论一键推送至团队协作文档与看板</span>
+              </div>
+              <span class="vote-row-cta">GitHub 投票 →</span>
+            </a>
+
+            <a class="vote-row" href="https://github.com/zzhqqa478850-lang/hearparse/issues?q=is%3Aissue+%E5%9B%A2%E9%98%9F+%E7%9F%A5%E8%AF%86%E5%BA%93" target="_blank" rel="noopener noreferrer">
+              <div class="vote-row-main">
+                <strong>团队共享多仓知识库</strong>
+                <span>跨成员同步历史决策账本、已否决方案基线与业务热词</span>
+              </div>
+              <span class="vote-row-cta">GitHub 投票 →</span>
+            </a>
+          </div>
         </div>
 
-        <div class="qa">
-          <h2 class="sec-title sec-title-sm" id="faqTitle">常见问题</h2>
-          <details>
-            <summary>需要联网吗？</summary>
-            <p>不需要。语音识别与端点检测模型已内置在安装包里，断网也能完成双路收听、转写与增量索引；搭配本机 Ollama / LM Studio 更可实现全链路断网查代码与出 PRD。只有主动下载额外模型或使用云端 AI 接口时才需要联网。</p>
-          </details>
-          <details>
-            <summary>会议内容和项目代码会被上传吗？</summary>
-            <p>默认不会。语音识别在本地离线完成，原始录音不落盘；增量索引、热词与审定结果均保存在本机。代码检索与一键跳 IDE 均受限于只读路径沙箱，绝不修改业务源码。分析请求仅发送至你自己配置的本机 CLI、自填 API 或本地模型。</p>
-          </details>
-          <details>
-            <summary>散会后怎么把会议 PRD 直接连进 Cursor / Antigravity / DeepSeek Harness 写代码？</summary>
-            <p>v1.3 内置本地只读 MCP Server 与 <code>hearparse-mcp.exe</code>。打开「设置 → AI 与偏好」，听析会自动扫描本机已安装的 Antigravity、DeepSeek Harness、Cursor、Windsurf、Claude Desktop 和 Claude Code，点「一键接入」自动备份并写好配置，重启客户端后复制下方快捷提示词发送即可直接拉取 PRD、代码/历史冲突与原话时间戳；非 MCP 客户端也可在审定台点「复制为 AI 研发上下文」。</p>
-          </details>
-          <details>
-            <summary>多仓库联查和跨会议历史记忆会不会改代码或拖慢速度？</summary>
-            <p>不会。挂载的关联只读仓保持绝对零文件写入（索引统一存入主仓 <code>.meeting-copilot/linked_indexes/</code>），且严格受白名单沙箱约束；历史记忆账本采用纯 JSON 规则增量提炼，零向量库、零额外模型调用，并强制白名单校验历史归档 ID 防止模型幻觉。</p>
-          </details>
-          <details>
-            <summary>散会后能修改 AI 整理错的需求或归属人吗？</summary>
-            <p>可以。点击「停止收听」即可一键进入会后交互式 PRD 审定台，支持修改归属人、把追问转为已定需求或已否决方案、行内编辑与删除，右侧实时更新 <code>PRD_draft.md</code>，且你手动改过或删掉的内容不会再被后续 AI 覆盖或复活。</p>
-          </details>
-          <details>
-            <summary>会有任何联网统计吗？</summary>
-            <p>启动时会异步查询一次 GitHub Releases 公开接口以提示是否有新正式版本（断网或超时静默跳过，不发送任何个人或项目信息）。匿名统计在未配置端点或断网时完全零联网；若启用端点，仅每日最多发送一次极简匿名心跳（含本地随机 UUIDv4、版本号、系统架构与所选引擎类型），绝不收集 IP、硬件序列号、录音、转写文本、项目路径、代码、姓名或 API Key，可在设置中查看示例并一键关闭。</p>
-          </details>
-          <details>
-            <summary>支持哪些会议软件与本地 IDE？</summary>
-            <p>会议软件支持飞书、钉钉、腾讯会议、微信 / 企业微信电脑端语音、Zoom、Teams 等所有电脑出声应用（当前主要在飞书会议上做过充分实测）；源码一键跳转原生支持 VS Code、Cursor、Windsurf、IntelliJ IDEA、PyCharm 及自定义命令模板。</p>
-          </details>
-          <details>
-            <summary>收费吗？需要安装 Python 吗？</summary>
-            <p>软件本身免费、无需注册账号、无转写时长限制，安装包已内置全部运行环境（无需安装 Python）。社区版核心源码基于 AGPL-3.0 开源；如需闭源商业授权或定制，可通过页脚邮箱联系。</p>
-          </details>
+        <!-- 系统要求与常见问题 -->
+        <div class="faq-grid" id="faq" data-reveal>
+          <div>
+            <h3 class="faq-subhead">系统要求</h3>
+            <ul class="req-list">
+              <li><span>操作系统</span><strong>Windows 10 1809+ / Windows 11 (x64)</strong></li>
+              <li><span>内存与空间</span><strong>建议 8 GB+ 内存 · 约 480 MB 磁盘</strong></li>
+              <li><span>桌面组件</span><strong>Edge WebView2（Win11 已自带）</strong></li>
+              <li><span>运行环境</span><strong>无需 Python · 内置离线语音模型</strong></li>
+              <li><span>音频设备</span><strong>任意扬声器或耳机 + 麦克风</strong></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="faq-subhead">常见问题</h3>
+            <div class="faq-list">
+              <details>
+                <summary>需要拉机器人进飞书或腾讯会议吗？音频会上传吗？</summary>
+                <p>不需要机器人，也无需虚拟声卡。听析通过 Windows WASAPI 直接内录扬声器与麦克风，并在本机内存用内置 SenseVoice-Small 完成离线转写，原始音频零落盘、不上传云端。</p>
+              </details>
+              <details>
+                <summary>软件收费吗？AI 分析需要额外付费吗？</summary>
+                <p>听析社区版基于 AGPL-3.0 开源免费，无账号登录、无转写时长限制。AI 分析可复用本机已登录的编程 CLI（Antigravity / Claude Code / Codex / Gemini CLI）、免费本地 Ollama，或自填 DeepSeek 等兼容 API 密钥。</p>
+              </details>
+              <details>
+                <summary>支持哪些会议软件与本地 IDE？</summary>
+                <p>支持飞书、钉钉、腾讯会议、微信与企业微信电脑端语音、Zoom、Teams 等所有电脑出声应用；源码点击跳转原生支持 VS Code、Cursor、Windsurf、IntelliJ IDEA、PyCharm 及自定义命令。</p>
+              </details>
+              <details>
+                <summary>会修改我的业务源码或关联仓库吗？</summary>
+                <p>不会。代码检索、预览与 MCP 均严格只读，不修改任何业务源码；多仓增量索引统一收进主仓 <span class="mono">.meeting-copilot/</span>，关联业务仓零写入。</p>
+              </details>
+            </div>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="foot" id="contact" aria-labelledby="footContactTitle">
-    <div class="wrap-wide">
-      <div class="foot-main">
-        <div class="foot-left">
-          <div class="foot-lockup">
-            <a class="foot-brand" href="#top" aria-label="返回听析 HearParse 顶部">
-              <img src="assets/icons/hearparse-mark-256.png" alt="" width="40" height="40" />
-              <span class="foot-brand-text">
-                <strong id="footContactTitle">听析</strong>
-                <span>HearParse</span>
-              </span>
-            </a>
-            <span class="foot-divider" aria-hidden="true"></span>
-            <p class="foot-motto">开会听需求，<br />实时查代码。</p>
-          </div>
-
-          <div class="foot-socials" aria-label="联系与社交入口">
-            <a class="foot-ico" href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto aria-label="发送意见反馈邮件" title="发送意见反馈邮件">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4.5 7l7.5 6 7.5-6"/></svg>
-            </a>
-            <button class="foot-ico" type="button" data-copy data-copy-icon data-contact-copy data-copy-value="19824372747@163.com" aria-label="复制反馈邮箱地址" title="复制反馈邮箱">
-              <svg class="ico-default" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg>
-              <svg class="ico-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-            </button>
-            <button class="foot-ico" type="button" data-open-qr="xiaohongshu" aria-label="查看小红书二维码" title="小红书 · 马克杯温水">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h11a3 3 0 0 1 3 3V19l-5.5-2.8L8 19v-11a3.5 3.5 0 0 0-3-3.5z"/><path d="M5 4.5V16a2 2 0 0 0 2 2h1"/></svg>
-            </button>
-            <button class="foot-ico" type="button" data-open-qr="wechat" aria-label="查看微信二维码" title="微信 · 张鱼小丸子">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 15.5c-3.6 0-6.5-2.4-6.5-5.3S5.9 5 9.5 5 16 7.3 16 10.2c0 2.9-2.9 5.3-6.5 5.3-.7 0-1.4-.1-2-.3L4.5 16.8l.8-2.3"/><path d="M15.8 10.3c2.9.3 5.2 2.2 5.2 4.6 0 1.2-.6 2.3-1.5 3.1l.6 1.8-2.2-1.1c-.6.2-1.3.3-2 .3-2.5 0-4.6-1.3-5.2-3.2"/></svg>
-            </button>
-            <a class="foot-ico gh-link is-pending" role="link" aria-disabled="true" data-gh-link="repo" aria-label="GitHub 发布页" title="发布页将在正式上线时开放">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/></svg>
-            </a>
-          </div>
+  <!-- 极简多列页脚 -->
+  <footer class="site-foot" id="contact" aria-labelledby="footTitle">
+    <div class="wrap">
+      <div class="foot-top">
+        <div>
+          <a class="foot-brand" href="#top">
+            <img src="assets/icons/hearparse-mark-256.png" alt="" width="24" height="24" />
+            <strong id="footTitle">听析 · HearParse</strong>
+          </a>
+          <p class="foot-motto">开会听需求，实时查代码。AGPL-3.0 开源本地代码级会议副驾。</p>
 
           <div class="foot-mail">
-            <span class="foot-mail-tag">意见反馈优先邮箱</span>
-            <a class="foot-mail-addr" href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto data-contact-email>19824372747@163.com</a>
-            <button class="foot-mail-copy" type="button" data-copy data-contact-copy data-copy-value="19824372747@163.com">复制</button>
+            <span style="color:var(--ink-2);font-size:11.5px;">反馈邮箱</span>
+            <a href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto data-contact-email>19824372747@163.com</a>
+            <button class="copy-btn" type="button" data-copy data-contact-copy data-copy-value="19824372747@163.com">复制</button>
           </div>
 
           <div class="foot-qrs">
-            <div class="qr-item">
-              <button class="qr-tile" type="button" data-open-qr="xiaohongshu" aria-label="放大查看小红书二维码（马克杯温水，小红书号 801139436）">
-                <span class="qr-frame">
-                  <img src="assets/qr/xiaohongshu.webp" width="116" height="116" loading="lazy"
-                       alt="小红书二维码：马克杯温水，小红书号 801139436" />
-                </span>
-                <span class="qr-name">小红书 · 马克杯温水</span>
-              </button>
-              <button class="qr-sub qr-sub-copy" type="button" data-copy data-copy-value="801139436" title="点击复制小红书号">ID 801139436</button>
-            </div>
-
-            <div class="qr-item">
-              <button class="qr-tile" type="button" data-open-qr="wechat" aria-label="放大查看微信二维码（张鱼小丸子）">
-                <span class="qr-frame">
-                  <img src="assets/qr/wechat.webp" width="116" height="116" loading="lazy"
-                       alt="微信二维码：张鱼小丸子" />
-                </span>
-                <span class="qr-name">微信 · 张鱼小丸子</span>
-              </button>
-              <span class="qr-sub">点击放大扫码</span>
-            </div>
+            <button class="qr-card" type="button" data-open-qr="xiaohongshu" aria-label="放大查看小红书二维码（马克杯温水，小红书号 801139436）">
+              <img src="assets/qr/xiaohongshu.webp" width="40" height="40" loading="lazy" alt="小红书二维码：马克杯温水" />
+              <span>
+                <strong>小红书 · 马克杯温水</strong>
+                <span class="mono">ID 801139436</span>
+              </span>
+            </button>
+            <button class="qr-card" type="button" data-open-qr="wechat" aria-label="放大查看微信二维码（张鱼小丸子）">
+              <img src="assets/qr/wechat.webp" width="40" height="40" loading="lazy" alt="微信二维码：张鱼小丸子" />
+              <span>
+                <strong>微信 · 张鱼小丸子</strong>
+                <span>点击放大扫码</span>
+              </span>
+            </button>
           </div>
         </div>
 
         <div class="foot-cols">
           <nav class="foot-col" aria-label="产品导航">
-            <h3>产品</h3>
+            <h4>产品</h4>
             <ul>
-              <li><a href="#how">工作原理</a></li>
-              <li><a href="#features">核心功能</a></li>
-              <li><a href="#download">下载安装</a></li>
-              <li><a href="#faq">系统要求</a></li>
-              <li><a role="link" aria-disabled="true" data-gh-link="release" class="gh-link is-pending" title="发布页将在正式上线时开放">版本说明</a></li>
+              <li><a href="#sandboxStage">实时交互演示</a></li>
+              <li><a href="#ch-live">实时查库</a></li>
+              <li><a href="#ch-review">审定与 MCP</a></li>
+              <li><a href="#download">下载 v1.4.0</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/releases" target="_blank" rel="noopener noreferrer" data-gh-link="releases">历史版本</a></li>
             </ul>
           </nav>
 
-          <nav class="foot-col" aria-label="反馈与支持">
-            <h3>反馈与支持</h3>
+          <nav class="foot-col" aria-label="开源与支持">
+            <h4>开源与支持</h4>
             <ul>
-              <li><a href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto>邮件反馈（优先）</a></li>
-              <li><button class="foot-link-btn" type="button" data-copy data-contact-copy data-copy-value="19824372747@163.com">复制反馈邮箱</button></li>
-              <li><a href="#smartscreenTip">首次运行提示</a></li>
-              <li><a href="#faq">常见问题</a></li>
-              <li><a role="link" aria-disabled="true" data-gh-link="issues" class="gh-link is-pending" title="发布页将在正式上线时开放">GitHub Issues</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse" target="_blank" rel="noopener noreferrer" data-gh-link="repo">GitHub 源码</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/issues" target="_blank" rel="noopener noreferrer" data-gh-link="issues">问题与建议</a></li>
+              <li><a href="#roadmap">下版投票</a></li>
+              <li><a href="#smartscreenTip">SmartScreen 说明</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-gh-link="security">安全策略</a></li>
             </ul>
           </nav>
 
-          <nav class="foot-col" aria-label="联系与条款">
-            <h3>联系与条款</h3>
+          <nav class="foot-col" aria-label="法务与联系">
+            <h4>法务与联系</h4>
             <ul>
-              <li><button class="foot-link-btn" type="button" data-open-qr="xiaohongshu">小红书扫码</button></li>
-              <li><button class="foot-link-btn" type="button" data-open-qr="wechat">微信扫码</button></li>
-              <li><a href="#privacy">隐私说明</a></li>
-              <li><a role="link" aria-disabled="true" data-gh-link="releases" class="gh-link is-pending" title="发布页将在正式上线时开放">历史版本</a></li>
-              <li><a role="link" aria-disabled="true" data-gh-link="license" class="gh-link is-pending" title="发布页将在正式上线时开放">许可协议</a></li>
-              <li><a role="link" aria-disabled="true" data-gh-link="notices" class="gh-link is-pending" title="发布页将在正式上线时开放">第三方声明</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-gh-link="license">AGPL-3.0 协议</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/blob/main/LICENSING.md" target="_blank" rel="noopener noreferrer" data-gh-link="licensing">Open-Core 授权</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/blob/main/CLA.md" target="_blank" rel="noopener noreferrer" data-gh-link="cla">CLA 贡献协议</a></li>
+              <li><a href="https://github.com/zzhqqa478850-lang/hearparse/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer" data-gh-link="notices">第三方声明</a></li>
+              <li><button type="button" data-open-qr="wechat">微信联系作者</button></li>
             </ul>
           </nav>
         </div>
       </div>
 
       <div class="foot-bottom">
-        <span class="foot-bottom-grp">© 2026 听析 HearParse（作者：马克杯温水）版权所有<i aria-hidden="true">·</i>保留所有权利</span>
-        <i class="foot-bottom-sep" aria-hidden="true">·</i>
-        <span class="foot-bottom-grp"><a href="#privacy">隐私说明</a><i aria-hidden="true">·</i><a href="mailto:19824372747@163.com?subject=%5B%E5%90%AC%E6%9E%90%20HearParse%20%E5%8F%8D%E9%A6%88%5D" data-contact-mailto>反馈邮箱 <span data-contact-email>19824372747@163.com</span></a></span>
+        <span>© 2026 听析 HearParse（作者：马克杯温水）· AGPL-3.0 开源核心</span>
+        <span class="mono">Zero-Build Native HTML / CSS / JS</span>
       </div>
     </div>
   </footer>
 
+  <!-- 二维码放大弹窗 -->
   <dialog class="qr-dialog" id="qrDialog" aria-labelledby="qrDialogTitle" aria-describedby="qrDialogHint">
-    <div class="qr-dialog-card">
-      <button class="qr-dialog-close" type="button" id="qrDialogClose" aria-label="关闭二维码弹窗">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-      <p class="qr-dialog-kicker" id="qrDialogLabel">小红书</p>
-      <h3 class="qr-dialog-title" id="qrDialogTitle">马克杯温水</h3>
-      <div class="qr-dialog-frame">
-        <img id="qrDialogImg" src="assets/qr/xiaohongshu.webp" width="248" height="248" alt="二维码放大预览" />
-      </div>
+    <div class="qr-dialog-inner">
+      <button class="qr-dialog-close" type="button" id="qrDialogClose" aria-label="关闭二维码弹窗">✕</button>
+      <p style="font-size:12px;color:var(--ink-2);" id="qrDialogLabel">小红书</p>
+      <h3 style="font-size:16px;font-weight:600;color:var(--ink-1);margin-top:4px;" id="qrDialogTitle">马克杯温水</h3>
+      <img class="qr-dialog-img" id="qrDialogImg" src="assets/qr/xiaohongshu.webp" width="216" height="216" alt="二维码放大预览" />
       <div class="qr-dialog-handle" id="qrDialogHandleRow" hidden>
-        <span id="qrDialogHandleText"></span>
-        <button class="qr-dialog-copy" type="button" id="qrDialogCopy" data-copy>复制</button>
+        <span class="mono" id="qrDialogHandleText"></span>
+        <button class="copy-btn" type="button" id="qrDialogCopy" data-copy>复制</button>
       </div>
-      <p class="qr-dialog-hint" id="qrDialogHint">打开小红书扫一扫关注动态或私信交流</p>
+      <p style="font-size:12px;color:var(--ink-2);" id="qrDialogHint">打开小红书扫一扫关注动态或私信交流</p>
     </div>
   </dialog>
+
+  <div class="site-toast" id="siteToast" role="status" aria-live="polite"></div>
 </body>
 </html>

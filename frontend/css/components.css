@@ -1,3 +1,4 @@
+/* finesse · components=modals+mcp+transcript+prd · surface=2-tier-hairline · v1.4 */
 /* Center Pipeline Status Rail — Dynamic Island Spring Pill */
 .pipe-rail {
   position: relative;
@@ -118,8 +119,8 @@
 .me-pill:active { transform: scale(.96); background: var(--win-ctl-active); }
 .me-av {
   width: 20px; height: 20px; border-radius: var(--r-pill);
-  background: var(--ink);
-  color: var(--on-dark); font-size: 10px; font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent); font-size: 11px; font-weight: 600;
   display: grid; place-items: center; flex: none;
 }
 
@@ -1332,10 +1333,10 @@ html.is-desktop .pin-desktop-only { display: grid; }
   font-size: 10.5px; font-weight: 600; white-space: nowrap;
 }
 .hist-badge.is-decision {
-  color: #b45309; background: rgba(245, 158, 11, .14); border: 1px solid rgba(217, 119, 6, .32);
+  color: var(--signal-warn); background: var(--signal-warn-soft); border: 1px solid var(--status-warn-line);
 }
 .hist-badge.is-rejected {
-  color: var(--status-live); background: var(--status-live-soft); border: 1px solid rgba(239, 68, 68, .32);
+  color: var(--status-live); background: var(--status-live-soft); border: 1px solid var(--status-live-line);
 }
 .hist-ref-row { margin-top: 6px; }
 .hist-ref-btn {
@@ -1355,7 +1356,7 @@ html.is-desktop .pin-desktop-only { display: grid; }
   border: 1px solid var(--line); background: var(--canvas);
   display: flex; flex-direction: column; gap: 4px;
 }
-.hist-detail-item.is-rej { border-left: 3px solid var(--status-live); }
+.hist-detail-item.is-rej { box-shadow: inset 2px 0 0 var(--signal-conflict); }
 .hist-detail-item-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
 .hist-detail-reason { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 
@@ -1710,30 +1711,30 @@ html.is-desktop .pin-desktop-only { display: grid; }
   white-space: pre-wrap; word-break: break-word;
 }
 
-/* Dialog Modal (Settings & Agent Connect) */
+/* Dialog Modal (Settings, Dual-Engine AI & Archives · Warm Paper / Graphite Craft) */
 .modal {
   width: min(640px, 100%); max-height: calc(100vh - 44px); overflow-y: auto;
-  border-radius: var(--r-lg);
-  background: var(--glass-drawer-solid);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-overlay);
-  padding: 22px 24px 24px;
-  display: flex; flex-direction: column; gap: 15px;
-  transform: translateY(14px) scale(.975);
-  transition: transform .26s var(--spring);
+  border-radius: var(--r-md);
+  background: var(--bg-stage);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-modal);
+  padding: 20px 22px 22px;
+  display: flex; flex-direction: column; gap: 14px;
+  transform: translateY(10px) scale(.985);
+  transition: transform .22s var(--ease-out);
 }
 .scrim.open .modal { transform: none; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.modal-head h3 { font-family: var(--f-display); font-size: 18px; font-weight: 600; letter-spacing: -.018em; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.modal-desc { font-size: 12.8px; font-weight: 400; color: var(--muted); line-height: 1.62; }
-.modal-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; display: block; }
-.modal-ws-title { font-family: var(--f-display); font-size: 19px; font-weight: 600; letter-spacing: -.018em; color: var(--ink); }
+.modal-head h3 { font-family: var(--f-display); font-size: 16.5px; font-weight: 600; letter-spacing: -.018em; color: var(--ink-primary); display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.modal-desc { font-size: 13px; font-weight: 400; color: var(--ink-secondary); line-height: 1.62; }
+.modal-label { font-size: 12px; font-weight: 500; color: var(--ink-secondary); margin-bottom: 6px; display: block; }
+.modal-ws-title { font-family: var(--f-display); font-size: 18px; font-weight: 600; letter-spacing: -.018em; color: var(--ink-primary); }
 .field-stack { display: flex; flex-direction: column; gap: 12px; }
 .field-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .field-row .grow { flex: 1; min-width: 180px; }
 .field-card {
-  padding: 14px 15px; border-radius: var(--r-md);
-  background: var(--canvas); border: 1px solid var(--line-soft);
+  padding: 13px 14px; border-radius: var(--r-sm);
+  background: var(--bg-shell); border: 1px solid var(--border-hairline);
   display: flex; flex-direction: column; gap: 9px;
 }
 .meter-mini { height: 5px; border-radius: var(--r-pill); background: var(--surface-well-deep); overflow: hidden; }
@@ -1770,11 +1771,11 @@ html.is-desktop .pin-desktop-only { display: grid; }
 /* Dual-Engine AI Connect (CLI + API BYOK) */
 .ai-live-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 10px 13px; border-radius: var(--r-md);
-  background: var(--status-ok-soft); border: 1px solid rgba(48, 209, 88, .28);
+  padding: 10px 13px; border-radius: var(--r-sm);
+  background: var(--status-ok-soft); border: 1px solid var(--status-ok-line);
 }
 .ai-live-bar.is-busy {
-  background: var(--status-warn-soft); border-color: rgba(178, 107, 0, .26);
+  background: var(--status-warn-soft); border-color: var(--status-warn-line);
 }
 .ai-live-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.2px; color: var(--ink); }
 .ai-live-meta small { color: var(--muted); font-size: 11px; display: block; margin-top: 1px; }
@@ -1824,8 +1825,8 @@ html.is-desktop .pin-desktop-only { display: grid; }
   font-family: var(--f-mono); font-size: 11px; line-height: 1.62;
   max-height: 150px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
 }
-.ai-log-box .err { color: #ff6961; }
-.btn-danger-ghost { color: var(--status-live); border-color: rgba(215, 0, 21, .28); background: var(--surface); }
+.ai-log-box .err { color: var(--status-live-peak); }
+.btn-danger-ghost { color: var(--status-live); border-color: var(--status-live-line); background: var(--surface); }
 .btn-danger-ghost:hover { background: var(--status-live-soft); border-color: var(--status-live); }
 .api-test-msg { font-size: 11.8px; line-height: 1.5; min-height: 0; }
 .api-test-msg.ok { color: var(--status-ok); }
@@ -2187,4 +2188,15 @@ html.is-desktop .pin-desktop-only { display: grid; }
   flex-direction: column;
   gap: 10px;
   margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipe-rail.is-breath,
+  .p-node[data-state="live"] .p-dot,
+  .p-node[data-state="busy"] .p-dot,
+  .link-pill[data-state="down"]::before,
+  .mi-dot,
+  .drawer-live-tag::before {
+    animation: none !important;
+  }
 }

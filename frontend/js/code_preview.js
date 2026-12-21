@@ -1,5 +1,5 @@
 /* HearParse · Read-Only Source File Preview Drawer */
-import { $, codePreviewState, escapeHtml, parseRepoFileRef, showToast, state, writeClipboard } from "./store.js";
+import { $, codePreviewState, escapeHtml, hooks, parseRepoFileRef, showToast, state, writeClipboard } from "./store.js";
 import { api } from "./api.js";
 
 function updateCodeDrawerHeader(fullRef, repoAlias = "", relPath = "") {
@@ -93,10 +93,7 @@ export function openCodePreview(fileRef) {
   codePreviewState.rawRef = ref;
   codePreviewState.path = ref;
   updateCodeDrawerHeader(ref);
-  const el = $("codeDrawer");
-  el.classList.add("open");
-  el.setAttribute("aria-hidden", "false");
-  setTimeout(() => $("codeCloseBtn").focus(), 40);
+  hooks.openEvidenceDrawer("code");
   loadCodePreviewSlice(ref);
 }
 
@@ -114,11 +111,8 @@ export function stepCodePreview(dir) {
 }
 
 export function closeCodePreview() {
-  const el = $("codeDrawer");
-  if (!el) return;
   codePreviewState.reqSeq++;
-  el.classList.remove("open");
-  el.setAttribute("aria-hidden", "true");
+  hooks.closeEvidenceDrawer();
   if (codePreviewState.returnFocus && codePreviewState.returnFocus.focus) {
     codePreviewState.returnFocus.focus();
   }

@@ -3,21 +3,20 @@ import { $, buildLinkMaps, escapeHtml, formatOffsetMmss, hooks, isCompactViewpor
 import { api } from "./api.js";
 
 export function focusTranscriptEntry(entryId) {
-  if (ui.reviewMode) {
-    hooks.exitReviewMode();
-  }
-  if (isCompactViewport() && ui.compactTab !== "transcript") {
-    hooks.setCompactTab("transcript");
-  }
-  const row = $("transcriptList").querySelector(`.tx-row[data-eid="${CSS.escape(String(entryId))}"]`);
-  if (!row) {
-    showToast(`未在当前转写列表中找到原话 #${entryId}`);
-    return;
-  }
-  row.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
-  row.classList.remove("is-ping");
-  void row.offsetWidth;
-  row.classList.add("is-ping");
+  hooks.openEvidenceDrawer("transcript", { focusEntryId: entryId });
+  requestAnimationFrame(() => {
+    const list = $("transcriptList");
+    if (!list) return;
+    const row = list.querySelector(`.tx-row[data-eid="${CSS.escape(String(entryId))}"]`);
+    if (!row) {
+      showToast(`未在当前转写列表中找到原话 #${entryId}`);
+      return;
+    }
+    row.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
+    row.classList.remove("is-ping");
+    void row.offsetWidth;
+    row.classList.add("is-ping");
+  });
 }
 
 /* ───────── Module 01: Transcript ───────── */
@@ -158,28 +157,33 @@ function guideHtml() {
 export function refreshGuide() {
   if ((state.transcript || []).length) return;
   const box = $("transcriptList");
+  if (!box) return;
   if (box.querySelector("#guide") || !box.children.length) box.innerHTML = guideHtml();
 }
 
 export function updateTxCount() {
   const n = (state.transcript || []).length;
-  $("txCount").textContent = `${pad2(n)} 条`;
+  if ($("txCount")) $("txCount").textContent = `${pad2(n)} 条`;
+  if ($("topTxCount")) $("topTxCount").textContent = pad2(n);
   if ($("ctCntT")) $("ctCntT").textContent = String(n);
+  hooks.syncAuditStrip();
 }
 
 export function nearBottom(el) {
+  if (!el) return true;
   return el.scrollHeight - el.scrollTop - el.clientHeight < 76;
 }
 
 export function renderTranscript(preserveScroll = false) {
   const box = $("transcriptList");
+  if (!box) return;
   const list = state.transcript || [];
   const prevTop = box.scrollTop;
   const wasBottom = nearBottom(box);
   updateTxCount();
   if (!preserveScroll) {
     ui.unseenTx = 0;
-    $("jumpBtn").classList.remove("show");
+    if ($("jumpBtn")) $("jumpBtn").classList.remove("show");
   }
   if (!list.length) {
     box.innerHTML = guideHtml();
@@ -202,6 +206,7 @@ export function renderTranscript(preserveScroll = false) {
 
 export function appendTranscriptEntry(entry) {
   const box = $("transcriptList");
+  if (!box) { updateTxCount(); return; }
   if (!box.querySelector(".tx-row")) { renderTranscript(); return; }
   const stick = nearBottom(box);
   const prevEl = box.lastElementChild && box.lastElementChild.classList.contains("tx-row")
@@ -232,16 +237,17 @@ export function appendTranscriptEntry(entry) {
     box.scrollTop = box.scrollHeight;
   } else {
     ui.unseenTx++;
-    $("jumpText").textContent = `↓ ${ui.unseenTx} 条新发言`;
-    $("jumpBtn").classList.add("show");
+    if ($("jumpText")) $("jumpText").textContent = `↓ ${ui.unseenTx} 条新发言`;
+    if ($("jumpBtn")) $("jumpBtn").classList.add("show");
   }
 }
 
 export function scrollTranscriptToEnd() {
   const box = $("transcriptList");
+  if (!box) return;
   box.scrollTop = box.scrollHeight;
   ui.unseenTx = 0;
-  $("jumpBtn").classList.remove("show");
+  if ($("jumpBtn")) $("jumpBtn").classList.remove("show");
 }
 
 

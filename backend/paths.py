@@ -21,7 +21,7 @@ from typing import Optional, Tuple
 
 APP_NAME = "HearParse"
 APP_DISPLAY_NAME = "听析"
-DEFAULT_VERSION = "1.3.0"
+DEFAULT_VERSION = "1.4.0"
 GITHUB_REPO = "zzhqqa478850-lang/hearparse"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

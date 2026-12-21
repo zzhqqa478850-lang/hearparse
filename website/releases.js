@@ -3,9 +3,9 @@
 window.HEARPARSE_RELEASE = {
   "schema": 1,
   "latest": {
-    "version": "1.3.0",
-    "date": "2026-12-17",
-    "notes": "多仓库联查、跨会议记忆与本地 MCP 一键接入",
+    "version": "1.4.0",
+    "date": "2026-12-20",
+    "notes": "暖纸面/暖石墨双主题 Craft 重构、55/45 会中双栏与证据抽屉原地接管",
     "platforms": {
       "win": {
         "status": "available",
@@ -14,17 +14,17 @@ window.HEARPARSE_RELEASE = {
         "assets": [
           {
             "kind": "setup",
-            "name": "HearParse-1.3.0-win-x64-Setup.exe",
-            "size": 227263027,
-            "sha256": "506be44107afa996bdb8921524f6c35aece98241dd6ae43b743b4fb0d08f978d",
-            "url": "../release/HearParse-1.3.0-win-x64-Setup.exe"
+            "name": "HearParse-1.4.0-win-x64-Setup.exe",
+            "size": 227283018,
+            "sha256": "a9f29ad1f98c3dcf867ccfff782ff29f146cff61d9c22b990ffd9195e4a8a6d2",
+            "url": "../release/HearParse-1.4.0-win-x64-Setup.exe"
           },
           {
             "kind": "portable",
-            "name": "HearParse-1.3.0-win-x64-portable.zip",
-            "size": 251762316,
-            "sha256": "47d545e89f1ed54b5ab2dfc7d29fba2ac1f7c706c8f3d41b5122d426ac74884c",
-            "url": "../release/HearParse-1.3.0-win-x64-portable.zip"
+            "name": "HearParse-1.4.0-win-x64-portable.zip",
+            "size": 251785893,
+            "sha256": "5014a1f1258ae7184705ee4600badf8636b02ccc370adccbd0991fd76d825f3b",
+            "url": "../release/HearParse-1.4.0-win-x64-portable.zip"
           }
         ]
       },

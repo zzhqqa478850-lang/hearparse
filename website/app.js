@@ -1,9 +1,11 @@
-/* 听析 HearParse 官网交互与版本加载（零外部依赖，支持离线 file:// 与 GitHub Pages） */
+/* 听析 HearParse v1.4.0 官网交互与动图式产品演进引擎
+ * 零外部依赖 · Resend 风格 DOM 实时演进 + 随时点击接管 · 严守 prefers-reduced-motion
+ */
 (function () {
   "use strict";
 
   const SITE = Object.assign(
-    { githubOwner: "", githubRepo: "hearparse", releaseTimeoutMs: 4500 },
+    { githubOwner: "zzhqqa478850-lang", githubRepo: "hearparse", releaseTimeoutMs: 4500 },
     window.HEARPARSE_SITE || {}
   );
   const FALLBACK = window.HEARPARSE_RELEASE && window.HEARPARSE_RELEASE.latest
@@ -11,1746 +13,1679 @@
     : null;
 
   const REDUCE_MQ = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let reducedMotion = REDUCE_MQ.matches;
-
+  const FINE_MQ = window.matchMedia("(hover: hover) and (pointer: fine)");
+  const REDUCE = REDUCE_MQ.matches;
+  const FINE = FINE_MQ.matches;
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const esc = (s) =>
+    String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
 
-  /* ---------- 工具 ---------- */
-  function formatSizeMB(bytes) {
-    if (!bytes || !Number.isFinite(bytes)) return "";
-    const mb = bytes / (1024 * 1024);
-    return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : Math.round(mb) + " MB";
+  function clamp01(v) {
+    return v < 0 ? 0 : v > 1 ? 1 : v;
   }
 
-  function shortVersion(ver) {
-    const clean = String(ver || "1.0.0").replace(/^v/i, "");
-    const parts = clean.split(".");
-    if (parts.length >= 3 && parts[2] === "0") return parts[0] + "." + parts[1];
-    return clean;
+  /* ========================================================================
+     1. Toast & Clipboard Helpers
+     ======================================================================== */
+  let toastTimer = 0;
+  function showToast(msg) {
+    const el = $("#siteToast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("is-show"), 2600);
   }
 
-  function detectOS() {
-    const uad = navigator.userAgentData && navigator.userAgentData.platform
-      ? String(navigator.userAgentData.platform).toLowerCase()
-      : "";
-    const ua = (navigator.userAgent || "").toLowerCase();
-    const plat = (navigator.platform || "").toLowerCase();
-    const s = uad || plat || ua;
-    if (/iphone|ipad|ipod|android|mobile/.test(ua)) return "mobile";
-    if (s.includes("win")) return "win";
-    if (s.includes("mac")) return "mac";
-    if (s.includes("linux") || s.includes("x11")) return "linux";
-    return "unknown";
-  }
-
-  function announce(msg) {
-    let region = $("#srLive");
-    if (!region) {
-      region = document.createElement("span");
-      region.id = "srLive";
-      region.setAttribute("aria-live", "polite");
-      region.style.cssText =
-        "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;";
-      document.body.appendChild(region);
-    }
-    region.textContent = "";
-    requestAnimationFrame(() => { region.textContent = msg; });
-  }
-
-  /* ---------- GitHub 链接绑定 ---------- */
-  function applyGitHubLinks(releaseUrl, versionTag) {
-    const owner = (SITE.githubOwner || "").trim();
-    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
-    const base = owner ? `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` : "";
-
-    $$("[data-gh-link]").forEach((a) => {
-      const kind = a.getAttribute("data-gh-link");
-      if (!base) {
-        a.removeAttribute("href");
-        a.setAttribute("role", "link");
-        a.setAttribute("aria-disabled", "true");
-        a.classList.add("is-pending");
-        a.title = "发布页将在正式上线时开放";
-        return;
-      }
-      let url = base;
-      if (kind === "releases") url = `${base}/releases`;
-      else if (kind === "issues") url = `${base}/issues`;
-      else if (kind === "license") url = `${base}/blob/main/LICENSE`;
-      else if (kind === "notices") url = `${base}/blob/main/THIRD_PARTY_NOTICES.md`;
-      else if (kind === "release") {
-        url = releaseUrl || (versionTag ? `${base}/releases/tag/${encodeURIComponent(versionTag)}` : `${base}/releases/latest`);
-      }
-      a.href = url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.removeAttribute("aria-disabled");
-      a.removeAttribute("role");
-      a.classList.remove("is-pending");
-      a.removeAttribute("title");
-    });
-  }
-
-  /* ---------- 渲染版本与下载信息 ---------- */
-  const userOS = detectOS();
-
-  function renderRelease(rel) {
-    if (!rel) return;
-    const ver = String(rel.version || "1.0.0").replace(/^v/i, "");
-    const verFull = "v" + ver;
-    const tag = rel.tag || verFull;
-
-    $$('[data-rel="version"]').forEach((el) => { el.textContent = shortVersion(ver); });
-    $$('[data-rel="version-full"]').forEach((el) => { el.textContent = verFull; });
-    if (rel.date) {
-      $$('[data-rel="date"]').forEach((el) => { el.textContent = rel.date; });
-    }
-
-    const platforms = rel.platforms || {};
-    const win = platforms.win || {};
-    const winAssets = Array.isArray(win.assets) ? win.assets : [];
-    const setup = winAssets.find((a) => a.kind === "setup") || winAssets[0];
-    const portable = winAssets.find((a) => a.kind === "portable");
-
-    if (setup && setup.size) {
-      const mb = formatSizeMB(setup.size);
-      $$('[data-rel="setup-size"]').forEach((el) => { el.textContent = mb; });
-    }
-
-    // 线上访问（非本地 file://）且已配置 githubOwner 时，将兜底相对路径转为 GitHub Releases 直链，
-    // 防止 GitHub API 超时或限流时下载按钮落到 404
-    const owner = (SITE.githubOwner || "").trim();
-    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
-    const isFileProto = window.location && window.location.protocol === "file:";
-    const resolveAssetUrl = (asset) => {
-      if (!asset) return "#download";
-      const rawUrl = asset.url || "";
-      if (owner && !isFileProto && asset.name && (!rawUrl || rawUrl.startsWith("../release/"))) {
-        return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset.name)}`;
-      }
-      return rawUrl || "#download";
-    };
-    const setupResolved = setup ? Object.assign({}, setup, { url: resolveAssetUrl(setup) }) : null;
-
-    // 绑定 Windows 资产按钮与校验值
-    const bindAsset = (kind, asset, extLabel) => {
-      const btn = $(`[data-asset="${kind}"]`);
-      const meta = $(`[data-asset-meta="${kind}"]`);
-      const hashWrap = $(`[data-hash="${kind}"]`);
-      if (!asset) {
-        if (btn) btn.hidden = true;
-        if (hashWrap) hashWrap.hidden = true;
-        return;
-      }
-      if (btn) {
-        btn.hidden = false;
-        btn.href = resolveAssetUrl(asset);
-        if (asset.name) btn.setAttribute("download", asset.name);
-      }
-      if (meta) {
-        const sizeStr = formatSizeMB(asset.size);
-        meta.textContent = sizeStr ? `${extLabel} · ${sizeStr}` : extLabel;
-      }
-      if (hashWrap) {
-        const valEl = $("[data-hash-val]", hashWrap);
-        const copyBtn = $("[data-copy]", hashWrap);
-        if (asset.sha256) {
-          hashWrap.hidden = false;
-          if (valEl) valEl.textContent = asset.sha256;
-          if (copyBtn) {
-            copyBtn.dataset.copyValue = asset.sha256;
-            copyBtn.disabled = false;
-          }
-        } else {
-          hashWrap.hidden = true;
-        }
-      }
-    };
-
-    bindAsset("setup", setup, ".exe");
-    bindAsset("portable", portable, ".zip");
-
-    // 同步 PowerShell 校验命令中的文件名
-    const cmdEl = $("#hashCmd");
-    if (cmdEl && setup && setup.name) {
-      cmdEl.textContent = `Get-FileHash .\\${setup.name} -Algorithm SHA256`;
-    }
-
-    // 若未来 macOS / Linux 也在 GitHub Releases 上架，动态激活卡片
-    renderFuturePlatform("mac", platforms.mac, ".dmg");
-    renderFuturePlatform("linux", platforms.linux, "");
-
-    // 按当前系统高亮对应卡片并设置首屏主按钮
-    applyOSHighlight(platforms, setupResolved);
-    applyGitHubLinks(rel.htmlUrl, tag);
-  }
-
-  function renderFuturePlatform(osKey, info, defaultExt) {
-    if (!info || info.status !== "available" || !Array.isArray(info.assets) || !info.assets.length) {
-      return;
-    }
-    const card = $(`.dl-card[data-os="${osKey}"]`);
-    if (!card) return;
-    card.classList.remove("is-planned");
-    const badge = $("[data-dl-status]", card);
-    if (badge) badge.textContent = "可下载";
-    const req = $("[data-dl-req]", card);
-    if (req && info.requirement) req.textContent = info.requirement;
-    const soon = $(".dl-soon", card);
-    if (soon) soon.hidden = true;
-
-    let actions = $(".dl-actions", card);
-    if (!actions) {
-      actions = document.createElement("div");
-      actions.className = "dl-actions";
-      card.appendChild(actions);
-    }
-    actions.textContent = "";
-    info.assets.forEach((asset, idx) => {
-      const a = document.createElement("a");
-      a.className = idx === 0 ? "pill pill-lg pill-block" : "pill-ghost pill-block";
-      a.href = asset.url;
-      a.setAttribute("download", asset.name);
-      const ext = defaultExt || (asset.name.includes(".") ? "." + asset.name.split(".").pop() : "");
-      const label = asset.kind === "dmg" ? "下载安装包"
-        : asset.kind === "appimage" ? "下载 AppImage"
-        : asset.kind === "deb" ? "下载 deb 包"
-        : "下载";
-      a.textContent = label;
-      const meta = document.createElement("span");
-      meta.className = "pill-meta";
-      const sizeStr = formatSizeMB(asset.size);
-      meta.textContent = sizeStr ? `${ext} · ${sizeStr}` : ext;
-      a.appendChild(meta);
-      actions.appendChild(a);
-    });
-  }
-
-  function applyOSHighlight(platforms, winSetup) {
-    $$(".dl-card").forEach((c) => c.classList.remove("is-you"));
-    const hint = $("#osHint");
-    const heroBtn = $("#heroDownload");
-    const heroLbl = heroBtn ? $("[data-dl-label]", heroBtn) : null;
-
-    if (userOS === "win") {
-      const winCard = $("#dlWin");
-      if (winCard) {
-        winCard.classList.add("is-you");
-        const b = $("[data-dl-status]", winCard);
-        if (b) b.textContent = "适合你的电脑";
-      }
-      if (hint) {
-        hint.textContent = "已识别你的系统：Windows（推荐使用安装版，含离线语音模型）";
-        hint.hidden = false;
-      }
-      if (heroBtn && winSetup && winSetup.url) {
-        heroBtn.href = winSetup.url;
-        if (winSetup.name) heroBtn.setAttribute("download", winSetup.name);
-      }
-      if (heroLbl) heroLbl.textContent = "下载 Windows 版";
-      return;
-    }
-
-    if (userOS === "mac" || userOS === "linux") {
-      const label = userOS === "mac" ? "macOS" : "Linux";
-      const card = $(`.dl-card[data-os="${userOS}"]`);
-      const pInfo = platforms[userOS];
-      if (card) card.classList.add("is-you");
-
-      if (pInfo && pInfo.status === "available" && pInfo.assets && pInfo.assets[0]) {
-        const b = card && $("[data-dl-status]", card);
-        if (b) b.textContent = "适合你的电脑";
-        if (hint) {
-          hint.textContent = `已识别你的系统：${label}`;
-          hint.hidden = false;
-        }
-        if (heroBtn) {
-          heroBtn.href = pInfo.assets[0].url;
-          heroBtn.setAttribute("download", pInfo.assets[0].name);
-        }
-        if (heroLbl) heroLbl.textContent = `下载 ${label} 版`;
-      } else {
-        if (hint) {
-          hint.textContent = `已识别你的系统：${label} 版即将推出，当前提供 Windows 版下载。`;
-          hint.hidden = false;
-        }
-        if (heroBtn) {
-          heroBtn.href = "#download";
-          heroBtn.removeAttribute("download");
-        }
-        if (heroLbl) heroLbl.textContent = "查看 Windows 版下载";
-      }
-      return;
-    }
-
-    // 移动端或未知平台：主按钮滚动到下载区
-    if (heroBtn) {
-      heroBtn.href = "#download";
-      heroBtn.removeAttribute("download");
-    }
-    if (userOS === "mobile" && hint) {
-      hint.textContent = "听析为电脑桌面应用，请在 Windows 电脑上打开本页下载安装。";
-      hint.hidden = false;
-    }
-  }
-
-  /* ---------- 从 GitHub Releases 读取最新版本（仅在配置了 githubOwner 后触发） ---------- */
-  function parseBodyHashes(body) {
-    const map = {};
-    if (!body) return map;
-    const rx = /\b([0-9a-fA-F]{64})\s+\*?([^\s`]+)\b/g;
-    let m;
-    while ((m = rx.exec(body)) !== null) {
-      map[m[2]] = m[1].toLowerCase();
-    }
-    return map;
-  }
-
-  async function refreshFromGitHub() {
-    const owner = (SITE.githubOwner || "").trim();
-    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
-    if (!owner) return;
-
-    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`;
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), SITE.releaseTimeoutMs || 4500) : null;
-
-    try {
-      const res = await fetch(url, {
-        headers: { Accept: "application/vnd.github+json" },
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-      if (!res.ok) return;
-      const gh = await res.json();
-      if (!gh || !gh.tag_name) return;
-
-      const ver = String(gh.tag_name).replace(/^v/i, "");
-      const date = gh.published_at ? String(gh.published_at).slice(0, 10) : (FALLBACK && FALLBACK.date) || "";
-      const bodyHashes = parseBodyHashes(gh.body || "");
-
-      // 若版本与内置兜底一致，保留内置的 SHA-256 校验值
-      const fbHashes = {};
-      if (FALLBACK && String(FALLBACK.version).replace(/^v/i, "") === ver && FALLBACK.platforms) {
-        Object.values(FALLBACK.platforms).forEach((p) => {
-          (p.assets || []).forEach((a) => {
-            if (a.name && a.sha256) fbHashes[a.name] = a.sha256;
-          });
-        });
-      }
-
-      const raw = Array.isArray(gh.assets) ? gh.assets : [];
-      const pick = (patterns) => {
-        const list = [];
-        patterns.forEach(([kind, rx]) => {
-          const hit = raw.find((a) => a && a.name && rx.test(a.name));
-          if (hit) {
-            list.push({
-              kind,
-              name: hit.name,
-              size: hit.size,
-              sha256: bodyHashes[hit.name] || fbHashes[hit.name] || "",
-              url: hit.browser_download_url,
-            });
-          }
-        });
-        return list;
-      };
-
-      const winA = pick([
-        ["setup", /-win-x64-Setup\.exe$/i],
-        ["portable", /-win-x64-portable\.zip$/i],
-      ]);
-      const macA = pick([["dmg", /-mac(os)?-(universal|arm64|x64)\.dmg$/i]]);
-      const linA = pick([
-        ["appimage", /-linux-x(64|86_64)\.AppImage$/i],
-        ["deb", /-linux-(amd64|x64)\.deb$/i],
-      ]);
-
-      const next = {
-        version: ver,
-        tag: gh.tag_name,
-        date,
-        htmlUrl: gh.html_url || "",
-        platforms: {
-          win: winA.length
-            ? { status: "available", label: "Windows", requirement: "Windows 10 1809+ / Windows 11 · x64", assets: winA }
-            : (FALLBACK && FALLBACK.platforms && FALLBACK.platforms.win) || { status: "planned" },
-          mac: macA.length
-            ? { status: "available", label: "macOS", requirement: "Apple 芯片与 Intel", assets: macA }
-            : { status: "planned", label: "macOS", requirement: "Apple 芯片与 Intel · 规划中" },
-          linux: linA.length
-            ? { status: "available", label: "Linux", requirement: "x64 · AppImage / deb", assets: linA }
-            : { status: "planned", label: "Linux", requirement: "x64 · AppImage / deb · 规划中" },
-        },
-      };
-      renderRelease(next);
-    } catch (_) {
-      // 网络不可达或超时：静默沿用 releases.js 兜底数据
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  /* ---------- 复制按钮 ---------- */
-  async function writeClipboard(text) {
+  function copyText(text) {
+    if (!text) return Promise.resolve(false);
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return;
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopy(text));
     }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
     document.body.appendChild(ta);
     ta.select();
-    const ok = document.execCommand("copy");
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
     document.body.removeChild(ta);
-    if (!ok) throw new Error("copy failed");
+    return ok;
   }
 
-  function initCopyButtons() {
-    document.addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-copy], [data-copy-target]");
-      if (!btn) return;
-      let text = btn.dataset.copyValue || "";
-      if (!text && btn.dataset.copyTarget) {
-        const target = document.getElementById(btn.dataset.copyTarget);
-        text = target ? target.textContent.trim() : "";
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    const val = btn.dataset.copyValue || btn.getAttribute("data-copy-value") || "";
+    if (!val) return;
+    copyText(val).then((ok) => {
+      if (!ok) {
+        showToast("复制失败，请手动选中复制");
+        return;
       }
-      if (!text || text === "—") return;
-
-      const iconOnly = btn.hasAttribute("data-copy-icon");
-      const orig = btn.dataset.origLabel || (iconOnly ? (btn.title || "") : btn.textContent);
-      btn.dataset.origLabel = orig;
-      try {
-        await writeClipboard(text);
-        if (iconOnly) btn.title = "已复制邮箱";
-        else btn.textContent = "已复制 ✓";
-        btn.classList.add("is-done");
-        announce("已复制到剪贴板");
-      } catch (_) {
-        if (iconOnly) btn.title = "请手动复制";
-        else btn.textContent = "请手动复制";
-        announce("复制失败，请手动选中复制");
-      }
-      clearTimeout(btn._copyTimer);
-      btn._copyTimer = setTimeout(() => {
-        if (iconOnly) btn.title = orig;
-        else btn.textContent = orig;
-        btn.classList.remove("is-done");
+      const prev = btn.textContent;
+      btn.classList.add("is-copied");
+      btn.textContent = "已复制 ✓";
+      showToast("已复制到剪贴板");
+      setTimeout(() => {
+        btn.classList.remove("is-copied");
+        btn.textContent = prev;
       }, 1800);
     });
-  }
+  });
 
-  /* ---------- 联系方式绑定、二维码放大弹窗与提示锚点 ---------- */
-  function initContactAndQR() {
-    const contact = SITE.contact || {};
-    const email = String(contact.email || "").trim();
-    const subject = String(contact.emailSubject || "[听析 HearParse 反馈]").trim();
-    if (email) {
-      const mailto = `mailto:${email}?subject=${encodeURIComponent(subject)}`;
-      $$("[data-contact-mailto]").forEach((a) => { a.href = mailto; });
-      $$("[data-contact-email]").forEach((el) => { el.textContent = email; });
-      $$("[data-contact-copy]").forEach((btn) => { btn.dataset.copyValue = email; });
+  /* ========================================================================
+     2. Motion Engines (3D Stand-Up, Reveals, Hover Sheen, Low-CPU Waveform)
+     ======================================================================== */
+  function initMotionAndNav() {
+    if (!REDUCE) {
+      document.documentElement.classList.add("js-anim");
     }
 
-    const qrs = Array.isArray(contact.qrs) ? contact.qrs : [];
-    const qrMap = {};
-    qrs.forEach((item) => { if (item && item.id) qrMap[item.id] = item; });
-
-    const dialog = $("#qrDialog");
-    const closeBtn = $("#qrDialogClose");
-    const lblEl = $("#qrDialogLabel");
-    const titleEl = $("#qrDialogTitle");
-    const imgEl = $("#qrDialogImg");
-    const handleRow = $("#qrDialogHandleRow");
-    const handleText = $("#qrDialogHandleText");
-    const copyBtn = $("#qrDialogCopy");
-    const hintEl = $("#qrDialogHint");
-    let lastTrigger = null;
-
-    function openQR(id, trigger) {
-      const info = qrMap[id];
-      if (!dialog || !info) return;
-      lastTrigger = trigger || document.activeElement;
-      if (lblEl) lblEl.textContent = info.label || "";
-      if (titleEl) titleEl.textContent = info.name || info.label || "";
-      if (imgEl) {
-        imgEl.src = info.image || "";
-        imgEl.alt = info.alt || `${info.label || ""}二维码`;
-      }
-      if (handleRow && handleText && copyBtn) {
-        if (info.handle) {
-          handleRow.hidden = false;
-          handleText.textContent = info.handleLabel ? `${info.handleLabel} ${info.handle}` : info.handle;
-          copyBtn.dataset.copyValue = info.handle;
-          copyBtn.textContent = copyBtn.dataset.origLabel || "复制";
-          copyBtn.classList.remove("is-done");
-        } else {
-          handleRow.hidden = true;
-        }
-      }
-      if (hintEl) hintEl.textContent = info.hint || "";
-
-      if (typeof dialog.showModal === "function") {
-        if (!dialog.open) dialog.showModal();
-      } else {
-        dialog.setAttribute("open", "");
-      }
-      if (closeBtn) closeBtn.focus();
-    }
-
-    function closeQR() {
-      if (!dialog || !dialog.open) return;
-      if (typeof dialog.close === "function") dialog.close();
-      else dialog.removeAttribute("open");
-    }
-
-    document.addEventListener("click", (e) => {
-      const trigger = e.target.closest("[data-open-qr]");
-      if (trigger) {
-        openQR(trigger.getAttribute("data-open-qr"), trigger);
-        return;
-      }
-      const ssLink = e.target.closest('a[href="#smartscreenTip"]');
-      if (ssLink) {
-        const det = $("#smartscreenTip");
-        if (det) {
-          e.preventDefault();
-          det.open = true;
-          det.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
-          const sum = det.querySelector("summary");
-          if (sum) sum.focus({ preventScroll: true });
-        }
-      }
-    });
-
-    if (closeBtn) closeBtn.addEventListener("click", closeQR);
-    if (dialog) {
-      dialog.addEventListener("click", (e) => {
-        if (e.target === dialog) closeQR();
-      });
-      dialog.addEventListener("close", () => {
-        if (lastTrigger && typeof lastTrigger.focus === "function") {
-          lastTrigger.focus();
-          lastTrigger = null;
-        }
-      });
-    }
-  }
-
-  /* ---------- 顶部灵动岛双路声纹 ---------- */
-  function initIslandWave() {
-    const canvas = $("#islandWave");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const BARS = 22;
-    let dpr = 1;
-    let cw = 120;
-    let ch = 22;
-    let rafId = 0;
-
-    function resize() {
-      const rect = canvas.getBoundingClientRect();
-      cw = Math.max(48, Math.round(rect.width || 120));
-      ch = Math.max(18, Math.round(rect.height || 22));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(cw * dpr);
-      canvas.height = Math.round(ch * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function draw(t) {
-      ctx.clearRect(0, 0, cw, ch);
-      const mid = ch / 2;
-      const gap = cw / BARS;
-      const barW = Math.max(1.5, Math.min(2.4, gap * 0.44));
-      const maxH = mid - 2.2;
-
-      // 交替起伏：模拟对方说话（上蓝）与我回应（下绿）的节奏
-      const turnA = 0.52 + 0.48 * Math.sin(t * 0.9);
-      const turnB = 0.52 + 0.48 * Math.sin(t * 0.9 + 2.4);
-
-      for (let i = 0; i < BARS; i++) {
-        const u = i / (BARS - 1);
-        const env = Math.sin(Math.PI * u); // 两端柔和收拢
-        const wA =
-          0.35 +
-          0.38 * Math.abs(Math.sin(t * 3.1 + i * 0.52)) +
-          0.27 * Math.abs(Math.sin(t * 5.7 - i * 0.91));
-        const wB =
-          0.32 +
-          0.40 * Math.abs(Math.sin(t * 2.7 - i * 0.47 + 1.3)) +
-          0.28 * Math.abs(Math.sin(t * 6.1 + i * 0.83));
-
-        const hA = Math.max(1.6, maxH * env * (0.28 + 0.72 * wA * turnA));
-        const hB = Math.max(1.6, maxH * env * (0.28 + 0.72 * wB * turnB));
-        const x = i * gap + (gap - barW) / 2;
-
-        // 上方蓝色：会议声音（听）
-        ctx.fillStyle = "#2997ff";
-        roundRect(ctx, x, mid - 1 - hA, barW, hA, barW / 2);
-        ctx.fill();
-
-        // 下方绿色：我的麦克风（说）
-        ctx.fillStyle = "#30d158";
-        roundRect(ctx, x, mid + 1, barW, hB, barW / 2);
-        ctx.fill();
-      }
-    }
-
-    function roundRect(c, x, y, w, h, r) {
-      const rr = Math.min(r, w / 2, h / 2);
-      c.beginPath();
-      c.moveTo(x + rr, y);
-      c.arcTo(x + w, y, x + w, y + h, rr);
-      c.arcTo(x + w, y + h, x, y + h, rr);
-      c.arcTo(x, y + h, x, y, rr);
-      c.arcTo(x, y, x + w, y, rr);
-      c.closePath();
-    }
-
-    function tick(now) {
-      if (reducedMotion || document.hidden) {
-        rafId = 0;
-        return;
-      }
-      draw(now * 0.001);
-      rafId = requestAnimationFrame(tick);
-    }
-
-    function sync() {
-      resize();
-      if (reducedMotion) {
-        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-        draw(2.15); // 静止版：构图均衡的一帧
-      } else if (!document.hidden && !rafId) {
-        rafId = requestAnimationFrame(tick);
-      }
-    }
-
-    if (typeof ResizeObserver === "function") {
-      new ResizeObserver(() => {
-        resize();
-        if (reducedMotion) draw(2.15);
-      }).observe(canvas);
+    const revealEls = $$("[data-reveal]");
+    if (REDUCE || !("IntersectionObserver" in window)) {
+      revealEls.forEach((el) => el.classList.add("is-in"));
     } else {
-      window.addEventListener("resize", sync, { passive: true });
-    }
-    document.addEventListener("visibilitychange", sync);
-    sync();
-    return sync;
-  }
-
-  /* ---------- 黑色隐私区块：双路声纹示波器（入屏从平线渐起） ---------- */
-  function initScopeCanvas() {
-    const canvas = $("#scopeCanvas");
-    const section = $("#privacy");
-    if (!canvas || !section) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    let cw = 1200;
-    let ch = 220;
-    let dpr = 1;
-    let inView = false;
-    let amp = reducedMotion ? 1 : 0;
-    let rafId = 0;
-    let lastTs = 0;
-
-    function resize() {
-      const rect = canvas.getBoundingClientRect();
-      cw = Math.max(260, Math.round(rect.width || 960));
-      ch = Math.max(120, Math.round(rect.height || 200));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(cw * dpr);
-      canvas.height = Math.round(ch * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function sampleWave(xNorm, t, seed) {
-      const env = Math.pow(Math.sin(Math.PI * xNorm), 0.72);
-      // 模拟语音语句包络：有顿挫、有呼吸，不是单调正弦
-      const phrase =
-        0.55 +
-        0.45 * Math.sin(xNorm * 8.5 - t * (seed ? 1.15 : 1.35) + seed * 2.1);
-      const speech =
-        0.48 * Math.sin(xNorm * 34 - t * 3.8 + seed * 1.4) +
-        0.30 * Math.sin(xNorm * 67 + t * 5.2 - seed * 2.3) +
-        0.22 * Math.sin(xNorm * 112 - t * 7.4 + seed * 0.7);
-      return env * (0.18 + 0.82 * Math.max(0, phrase)) * Math.abs(speech);
-    }
-
-    function draw(t, gain) {
-      ctx.clearRect(0, 0, cw, ch);
-      const mid = ch / 2;
-
-      // 细微示波器刻度线
-      ctx.strokeStyle = "rgba(255,255,255,0.06)";
-      ctx.lineWidth = 1;
-      for (let g = 1; g <= 3; g++) {
-        const dy = (mid - 14) * (g / 3);
-        ctx.beginPath();
-        ctx.moveTo(0, Math.round(mid - dy) + 0.5);
-        ctx.lineTo(cw, Math.round(mid - dy) + 0.5);
-        ctx.moveTo(0, Math.round(mid + dy) + 0.5);
-        ctx.lineTo(cw, Math.round(mid + dy) + 0.5);
-        ctx.stroke();
-      }
-      const vCols = cw < 520 ? 4 : 8;
-      for (let c = 1; c < vCols; c++) {
-        const vx = Math.round((cw / vCols) * c) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(vx, 8);
-        ctx.lineTo(vx, ch - 8);
-        ctx.stroke();
-      }
-
-      // 中心基线
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.beginPath();
-      ctx.moveTo(0, Math.round(mid) + 0.5);
-      ctx.lineTo(cw, Math.round(mid) + 0.5);
-      ctx.stroke();
-
-      const maxH = mid - 18;
-      const barCount = Math.max(56, Math.min(148, Math.floor(cw / 8)));
-      const step = cw / barCount;
-      const bw = Math.max(2, Math.min(3.2, step * 0.42));
-
-      // CH-A 上方蓝色包络线 + 竖柱
-      ctx.fillStyle = "rgba(41,151,255,0.88)";
-      ctx.beginPath();
-      for (let i = 0; i < barCount; i++) {
-        const u = (i + 0.5) / barCount;
-        const h = Math.max(1.2, sampleWave(u, t, 0) * maxH * gain);
-        const x = i * step + (step - bw) / 2;
-        ctx.rect(x, mid - 2 - h, bw, h);
-      }
-      ctx.fill();
-
-      // CH-A 峰值细描边
-      ctx.strokeStyle = "rgba(112,184,255,0.65)";
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      for (let i = 0; i <= 180; i++) {
-        const u = i / 180;
-        const y = mid - 2 - sampleWave(u, t, 0) * maxH * gain;
-        if (i === 0) ctx.moveTo(0, y);
-        else ctx.lineTo(u * cw, y);
-      }
-      ctx.stroke();
-
-      // CH-B 下方绿色包络线 + 竖柱
-      ctx.fillStyle = "rgba(48,209,88,0.85)";
-      ctx.beginPath();
-      for (let i = 0; i < barCount; i++) {
-        const u = (i + 0.5) / barCount;
-        const h = Math.max(1.2, sampleWave(u, t, 1) * maxH * gain);
-        const x = i * step + (step - bw) / 2;
-        ctx.rect(x, mid + 2, bw, h);
-      }
-      ctx.fill();
-
-      // CH-B 峰值细描边
-      ctx.strokeStyle = "rgba(110,235,142,0.6)";
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      for (let i = 0; i <= 180; i++) {
-        const u = i / 180;
-        const y = mid + 2 + sampleWave(u, t, 1) * maxH * gain;
-        if (i === 0) ctx.moveTo(0, y);
-        else ctx.lineTo(u * cw, y);
-      }
-      ctx.stroke();
-    }
-
-    function tick(now) {
-      if (reducedMotion || document.hidden || !inView) {
-        rafId = 0;
-        lastTs = 0;
-        return;
-      }
-      const dt = lastTs ? Math.min(0.05, (now - lastTs) * 0.001) : 0.016;
-      lastTs = now;
-      // 平滑从 0 拉升到 1
-      amp += (1 - amp) * Math.min(1, dt * 3.2);
-      draw(now * 0.001, amp);
-      rafId = requestAnimationFrame(tick);
-    }
-
-    function sync() {
-      resize();
-      if (reducedMotion) {
-        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-        amp = 1;
-        draw(3.4, 1); // 静止版：清晰展开的双路声纹
-        return;
-      }
-      if (inView && !document.hidden) {
-        if (!rafId) rafId = requestAnimationFrame(tick);
-      } else {
-        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-        lastTs = 0;
-        if (!inView) {
-          amp = 0;
-          draw(0, 0);
-        }
-      }
-    }
-
-    if (typeof IntersectionObserver === "function") {
-      new IntersectionObserver(
+      const io = new IntersectionObserver(
         (entries) => {
-          inView = entries.some((en) => en.isIntersecting);
-          sync();
-        },
-        { threshold: 0.12 }
-      ).observe(section);
-    } else {
-      inView = true;
-    }
-
-    if (typeof ResizeObserver === "function") {
-      new ResizeObserver(() => {
-        resize();
-        draw(reducedMotion ? 3.4 : performance.now() * 0.001, reducedMotion ? 1 : amp);
-      }).observe(canvas);
-    }
-    document.addEventListener("visibilitychange", sync);
-    sync();
-    return sync;
-  }
-
-  /* ---------- 四步胶囊轨道 + 顶部灵动岛步骤联动 ---------- */
-  function initStepRail() {
-    const how = $("#how");
-    const rail = $("#rail");
-    const hl = $("#railHl");
-    const island = $("#island");
-    const islandLabel = $("#islandLabel");
-    if (!how || !rail || !hl) return;
-
-    const links = $$("a[data-step]", rail);
-    const steps = $$(".step[data-step]", how);
-    if (!links.length || !steps.length) return;
-
-    const STEP_NAMES = {
-      "1": ["01", "收听"],
-      "2": ["02", "转写"],
-      "3": ["03", "分析"],
-      "4": ["04", "成文"],
-    };
-
-    let activeStep = "1";
-    let inHowBand = false;
-    let scrollLockUntil = 0;
-
-    function moveHighlight(stepId, instant) {
-      const target = links.find((a) => a.dataset.step === stepId) || links[0];
-      if (!target) return;
-      const railRect = rail.getBoundingClientRect();
-      const tRect = target.getBoundingClientRect();
-      if (!tRect.width) return;
-
-      const x = tRect.left - railRect.left - (rail.clientLeft || 0);
-      if (instant) {
-        const prev = hl.style.transition;
-        hl.style.transition = "none";
-        hl.style.setProperty("--x", x + "px");
-        hl.style.setProperty("--w", tRect.width + "px");
-        hl.offsetWidth; // flush
-        hl.style.transition = prev;
-      } else {
-        hl.style.setProperty("--x", x + "px");
-        hl.style.setProperty("--w", tRect.width + "px");
-      }
-    }
-
-    function setStep(stepId, instant) {
-      activeStep = stepId;
-      links.forEach((a) => {
-        if (a.dataset.step === stepId) a.setAttribute("aria-current", "step");
-        else a.removeAttribute("aria-current");
-      });
-      moveHighlight(stepId, instant);
-      updateIslandLabel();
-    }
-
-    function updateIslandLabel() {
-      if (!island || !islandLabel) return;
-      if (inHowBand) {
-        const pair = STEP_NAMES[activeStep] || ["01", "收听"];
-        islandLabel.innerHTML = `<span class="n">${pair[0]}</span>${pair[1]}`;
-        island.classList.add("has-label");
-      } else {
-        island.classList.remove("has-label");
-      }
-    }
-
-    let ticking = false;
-    function onScroll() {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        const vh = window.innerHeight || 800;
-        const howRect = how.getBoundingClientRect();
-        const nowInHow = howRect.top < vh * 0.42 && howRect.bottom > vh * 0.28;
-        if (nowInHow !== inHowBand) {
-          inHowBand = nowInHow;
-          updateIslandLabel();
-        }
-        if (performance.now() < scrollLockUntil) return;
-
-        // 选距离视口上 42% 锚点最近的步骤
-        const anchor = vh * 0.42;
-        let best = activeStep;
-        let bestDist = Infinity;
-        for (const el of steps) {
-          const r = el.getBoundingClientRect();
-          const center = r.top + r.height * 0.5;
-          const dist = Math.abs(center - anchor);
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = el.dataset.step;
-          }
-        }
-        if (best !== activeStep) setStep(best, false);
-      });
-    }
-
-    links.forEach((a) => {
-      a.addEventListener("click", (e) => {
-        const id = a.dataset.step;
-        const target = $(`#step-${id}`);
-        if (!target) return;
-        e.preventDefault();
-        scrollLockUntil = performance.now() + 700;
-        setStep(id, false);
-        target.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
-        if (history.replaceState) history.replaceState(null, "", `#step-${id}`);
-      });
-    });
-
-    if (typeof ResizeObserver === "function") {
-      new ResizeObserver(() => moveHighlight(activeStep, true)).observe(rail);
-    } else {
-      window.addEventListener("resize", () => moveHighlight(activeStep, true), { passive: true });
-    }
-    window.addEventListener("scroll", onScroll, { passive: true });
-
-    // 首次定位（等待布局与字体稳定，无多余飞入）
-    setStep("1", true);
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => moveHighlight(activeStep, true));
-    }
-    onScroll();
-  }
-
-  /* ---------- 导航栏明暗过渡 + 章节高亮 ---------- */
-  function initNavThemeAndSpy() {
-    const nav = $("#nav");
-    if (!nav) return;
-    const darkSecs = ["#privacy", "#contact"].map((s) => $(s)).filter(Boolean);
-    const whiteSecs = ["#how", "#download"].map((s) => $(s)).filter(Boolean);
-    const spyLinks = $$('.nav-links a[href^="#"]')
-      .map((a) => ({ a, el: $(a.getAttribute("href")) }))
-      .filter((x) => x.el && !x.a.classList.contains("pill"));
-
-    let scheduled = false;
-    function update() {
-      scheduled = false;
-      const probe = (nav.offsetHeight || 52) * 0.6;
-      const onDark = darkSecs.some((s) => {
-        const r = s.getBoundingClientRect();
-        return r.top <= probe && r.bottom > probe;
-      });
-      let onWhite = false;
-      if (!onDark) {
-        for (const s of whiteSecs) {
-          const r = s.getBoundingClientRect();
-          if (r.top <= probe && r.bottom > probe) {
-            onWhite = true;
-            break;
-          }
-        }
-      }
-      nav.classList.toggle("on-dark", onDark);
-      nav.classList.toggle("on-white", onWhite);
-
-      const vh = window.innerHeight || 800;
-      const focusY = vh * 0.38;
-      let activeHref = "";
-      const atBottom = vh + (window.scrollY || 0) >= document.documentElement.scrollHeight - 40;
-      if (atBottom && spyLinks.some((x) => x.a.getAttribute("href") === "#contact")) {
-        activeHref = "#contact";
-      } else {
-        for (const item of spyLinks) {
-          const r = item.el.getBoundingClientRect();
-          if (r.top <= focusY && r.bottom > focusY) {
-            activeHref = item.a.getAttribute("href");
-            break;
-          }
-        }
-      }
-      spyLinks.forEach(({ a }) => {
-        if (a.getAttribute("href") === activeHref) a.setAttribute("aria-current", "location");
-        else a.removeAttribute("aria-current");
-      });
-    }
-
-    function requestUpdate() {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(update);
-    }
-
-    window.addEventListener("scroll", requestUpdate, { passive: true });
-    window.addEventListener("resize", requestUpdate, { passive: true });
-    update();
-  }
-
-  /* ---------- 数学辅助 ---------- */
-  function clamp(v, lo, hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-  }
-
-  function smoothstep(edge0, edge1, x) {
-    if (edge0 === edge1) return x < edge0 ? 0 : 1;
-    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-    return t * t * (3 - 2 * t);
-  }
-
-  /* ---------- 滚动画幅联动（阻尼插值，不劫持原生滚动，静止自动停帧） ---------- */
-  function initScrollStage() {
-    const heroWin = $(".hero-shot .window");
-    const darkSec = $("#privacy");
-    const scopeEl = $(".dark .scope");
-    const steps = $$("#how .step");
-
-    const state = {
-      heroS: 1, heroY: 0, heroO: 1,
-      insetX: 0, insetR: 0,
-      scopeY: 0, scopeS: 1,
-      steps: steps.map(() => ({ o: 1, my: 0, ms: 1, cy: 0 })),
-    };
-
-    let rafId = 0;
-    let lastTs = 0;
-
-    function clearInline() {
-      if (heroWin) {
-        heroWin.style.removeProperty("--hero-s");
-        heroWin.style.removeProperty("--hero-y");
-        heroWin.style.removeProperty("--hero-o");
-      }
-      if (darkSec) {
-        darkSec.style.removeProperty("--inset-x");
-        darkSec.style.removeProperty("--inset-r");
-      }
-      if (scopeEl) {
-        scopeEl.style.removeProperty("--scope-y");
-        scopeEl.style.removeProperty("--scope-s");
-      }
-      steps.forEach((el) => {
-        el.style.removeProperty("--step-o");
-        const m = $(".step-media", el);
-        const c = $(".step-copy", el);
-        if (m) {
-          m.style.removeProperty("--media-y");
-          m.style.removeProperty("--media-s");
-        }
-        if (c) c.style.removeProperty("--copy-y");
-      });
-    }
-
-    function computeTargets() {
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const mobile = vw <= 834;
-
-      // 1. 首屏截图向黑色区块交接
-      let heroS = 1, heroY = 0, heroO = 1;
-      if (heroWin) {
-        const hr = heroWin.getBoundingClientRect();
-        const leave = smoothstep(vh * 0.72, vh * 0.04, hr.bottom);
-        heroS = 1 - leave * (mobile ? 0.02 : 0.036);
-        heroY = -leave * (mobile ? 8 : 16);
-        heroO = 1 - leave * 0.3;
-      }
-
-      // 2. 黑色隐私区：圆角卡片 → 展开铺满 → 轻柔收拢露出白底
-      let insetX = 0, insetR = 0;
-      if (darkSec) {
-        const dr = darkSec.getBoundingClientRect();
-        const maxInset = Math.round(clamp(vw * 0.042, 12, 56));
-        const maxRadius = vw <= 480 ? 22 : 36;
-        const enter = smoothstep(vh * 0.98, vh * 0.16, dr.top);
-        const exit = smoothstep(vh * 0.12, vh * 0.86, dr.bottom);
-        const open = Math.min(enter, exit);
-        insetX = (1 - open) * maxInset;
-        insetR = (1 - open) * maxRadius;
-      }
-
-      // 3. 示波器卡片微幅抬升归位
-      let scopeY = 0, scopeS = 1;
-      if (scopeEl) {
-        const sr = scopeEl.getBoundingClientRect();
-        const sp = smoothstep(vh * 0.98, vh * 0.42, sr.top);
-        scopeY = (1 - sp) * (mobile ? 12 : 24);
-        scopeS = (mobile ? 0.986 : 0.972) + sp * (mobile ? 0.014 : 0.028);
-      }
-
-      // 4. 工作原理四步：连续移焦 + 图文微视差（双向可逆）
-      const focusY = vh * 0.49;
-      const span = vh * (mobile ? 0.82 : 0.72);
-      const stepTargets = steps.map((el) => {
-        const r = el.getBoundingClientRect();
-        const center = r.top + r.height * 0.5;
-        const signed = clamp((center - focusY) / span, -1, 1);
-        const focus = 1 - smoothstep(0.24, 1.0, Math.abs(signed));
-        if (mobile) {
-          return {
-            o: 0.7 + 0.3 * focus,
-            my: signed * 9,
-            ms: 0.982 + 0.018 * focus,
-            cy: 0,
-          };
-        }
-        return {
-          o: 0.38 + 0.62 * focus,
-          my: signed * 22,
-          ms: 0.956 + 0.044 * focus,
-          cy: signed * 8,
-        };
-      });
-
-      return { heroS, heroY, heroO, insetX, insetR, scopeY, scopeS, steps: stepTargets };
-    }
-
-    function writeDOM() {
-      if (heroWin) {
-        heroWin.style.setProperty("--hero-s", state.heroS.toFixed(4));
-        heroWin.style.setProperty("--hero-y", state.heroY.toFixed(2) + "px");
-        heroWin.style.setProperty("--hero-o", state.heroO.toFixed(3));
-      }
-      if (darkSec) {
-        darkSec.style.setProperty("--inset-x", state.insetX.toFixed(2) + "px");
-        darkSec.style.setProperty("--inset-r", state.insetR.toFixed(2) + "px");
-      }
-      if (scopeEl) {
-        scopeEl.style.setProperty("--scope-y", state.scopeY.toFixed(2) + "px");
-        scopeEl.style.setProperty("--scope-s", state.scopeS.toFixed(4));
-      }
-      steps.forEach((el, i) => {
-        const st = state.steps[i];
-        el.style.setProperty("--step-o", st.o.toFixed(3));
-        const m = $(".step-media", el);
-        const c = $(".step-copy", el);
-        if (m) {
-          m.style.setProperty("--media-y", st.my.toFixed(2) + "px");
-          m.style.setProperty("--media-s", st.ms.toFixed(4));
-        }
-        if (c) c.style.setProperty("--copy-y", st.cy.toFixed(2) + "px");
-      });
-    }
-
-    function stepFrame(now) {
-      if (reducedMotion || document.hidden) {
-        rafId = 0;
-        lastTs = 0;
-        return;
-      }
-      const dt = lastTs ? Math.min(0.05, (now - lastTs) * 0.001) : 0.016;
-      lastTs = now;
-      // 帧率无关的柔和阻尼：即使 Windows 滚轮一格跳 100px，过渡也顺滑连贯
-      const a = 1 - Math.exp(-12.5 * dt);
-      const t = computeTargets();
-      let maxDiff = 0;
-
-      const lerpKey = (obj, target, k, eps) => {
-        const d = target[k] - obj[k];
-        if (Math.abs(d) <= eps) {
-          obj[k] = target[k];
-        } else {
-          obj[k] += d * a;
-          maxDiff = Math.max(maxDiff, Math.abs(d));
-        }
-      };
-
-      lerpKey(state, t, "heroS", 0.0004);
-      lerpKey(state, t, "heroY", 0.08);
-      lerpKey(state, t, "heroO", 0.002);
-      lerpKey(state, t, "insetX", 0.12);
-      lerpKey(state, t, "insetR", 0.12);
-      lerpKey(state, t, "scopeY", 0.08);
-      lerpKey(state, t, "scopeS", 0.0004);
-
-      for (let i = 0; i < state.steps.length; i++) {
-        lerpKey(state.steps[i], t.steps[i], "o", 0.002);
-        lerpKey(state.steps[i], t.steps[i], "my", 0.08);
-        lerpKey(state.steps[i], t.steps[i], "ms", 0.0004);
-        lerpKey(state.steps[i], t.steps[i], "cy", 0.08);
-      }
-
-      writeDOM();
-      if (maxDiff > 0) {
-        rafId = requestAnimationFrame(stepFrame);
-      } else {
-        rafId = 0;
-        lastTs = 0;
-      }
-    }
-
-    function snapImmediate() {
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      lastTs = 0;
-      if (reducedMotion) {
-        clearInline();
-        return;
-      }
-      const t = computeTargets();
-      state.heroS = t.heroS; state.heroY = t.heroY; state.heroO = t.heroO;
-      state.insetX = t.insetX; state.insetR = t.insetR;
-      state.scopeY = t.scopeY; state.scopeS = t.scopeS;
-      state.steps = t.steps.map((x) => Object.assign({}, x));
-      writeDOM();
-    }
-
-    function poke() {
-      if (reducedMotion || document.hidden) return;
-      if (!rafId) rafId = requestAnimationFrame(stepFrame);
-    }
-
-    window.addEventListener("scroll", poke, { passive: true });
-    window.addEventListener("resize", snapImmediate, { passive: true });
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) snapImmediate();
-    });
-    snapImmediate();
-    return snapImmediate;
-  }
-
-  /* ---------- 渐进式区块入场（仅对视口下方元素预置，无闪烁、不隐藏已有内容） ---------- */
-  function initRevealObserver() {
-    const root = document.documentElement;
-    let observer = null;
-    const allTargets = [];
-
-    function register(nodes, cls, delays) {
-      nodes.forEach((el, i) => {
-        if (!el) return;
-        el.classList.add(cls);
-        const d = Array.isArray(delays) ? (delays[i] || 0) : (i * (delays || 0));
-        if (d) el.style.setProperty("--rv-d", d + "ms");
-        allTargets.push(el);
-      });
-    }
-
-    function teardown() {
-      if (observer) { observer.disconnect(); observer = null; }
-      root.classList.remove("has-motion");
-      allTargets.forEach((el) => el.classList.add("is-in"));
-    }
-
-    function setup() {
-      if (reducedMotion || typeof IntersectionObserver !== "function") {
-        teardown();
-        return;
-      }
-      if (!allTargets.length) {
-        register(
-          [
-            $(".dark h2"),
-            $(".dark-lead"),
-            $("#how > .wrap .sec-title"),
-            $("#features > .wrap .sec-title"),
-            $("#download > .wrap .sec-title"),
-            $(".dl-sub"),
-            $(".smartscreen"),
-            $(".req"),
-            $(".qa"),
-          ].filter(Boolean),
-          "rv-soft",
-          [0, 90, 0, 0, 0, 80, 120, 0, 90]
-        );
-        register($$(".facts > div"), "rv-fact", [0, 110, 220]);
-        register($$(".bento .tile"), "rv-curtain", [0, 75, 140, 0, 95, 0, 95]);
-        register($$(".dl-card"), "rv-card", [0, 85, 165]);
-      }
-
-      const vh = window.innerHeight || 800;
-      allTargets.forEach((el) => {
-        const r = el.getBoundingClientRect();
-        if (r.top <= vh * 0.94) el.classList.add("is-in");
-      });
-
-      root.classList.add("has-motion");
-
-      observer = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((en) => {
-            if (en.isIntersecting || en.boundingClientRect.top < 0) {
-              en.target.classList.add("is-in");
-              observer.unobserve(en.target);
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-in");
+              io.unobserve(entry.target);
             }
           });
         },
-        { rootMargin: "0px 0px -6% 0px", threshold: 0.04 }
+        { threshold: 0.06, rootMargin: "0px 0px -28px 0px" }
       );
+      revealEls.forEach((el) => io.observe(el));
+    }
 
-      allTargets.forEach((el) => {
-        if (!el.classList.contains("is-in")) observer.observe(el);
+    // 3D Sandbox Stand-Up (0 -> 220px scroll, >= 860px)
+    const vessel = $("#sbVessel");
+    function updateScrollEffects() {
+      const vw = window.innerWidth || 1280;
+      if (!vessel) return;
+      if (REDUCE || vw < 860) {
+        vessel.style.transform = "";
+      } else {
+        const raw = clamp01((window.scrollY || 0) / 220);
+        const p = 1 - Math.pow(1 - raw, 2.2);
+        const tilt = (5 * (1 - p)).toFixed(3);
+        const scale = (0.985 + 0.015 * p).toFixed(4);
+        vessel.style.transform = p >= 0.999
+          ? "perspective(1400px) rotateX(0deg) scale(1)"
+          : `perspective(1400px) rotateX(${tilt}deg) scale(${scale})`;
+      }
+    }
+
+    let scrollTicking = false;
+    function onScrollOrResize() {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(() => {
+        scrollTicking = false;
+        updateScrollEffects();
+      });
+    }
+    updateScrollEffects();
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
+
+    // Subtle monochrome pointer sheen on Chapter 3 craft cards
+    if (FINE && !REDUCE) {
+      $$(".craft-card").forEach((card) => {
+        card.addEventListener("pointermove", (e) => {
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty("--mx", (e.clientX - rect.left).toFixed(1) + "px");
+          card.style.setProperty("--my", (e.clientY - rect.top).toFixed(1) + "px");
+          card.classList.add("is-lit");
+        });
+        card.addEventListener("pointerleave", () => card.classList.remove("is-lit"));
       });
     }
 
-    setup();
-    return setup;
-  }
+    // Privacy Band Low-CPU Dual-Channel Monochrome Waveform (runs ONLY while visible)
+    const waveA = $("#wavePathA");
+    const waveB = $("#wavePathB");
+    const privacySec = $("#privacy");
+    if (waveA && waveB) {
+      let phase = 2.4;
+      let waveRaf = 0;
+      let waveVisible = false;
+      let lastTs = 0;
 
-  /* ---------- 手风琴平滑展开/收起（SmartScreen 与常见问题） ---------- */
-  function initSmoothDetails() {
-    if (!Element.prototype.animate) return;
-    $$(".smartscreen, .qa details").forEach((det) => {
-      const summary = det.querySelector(":scope > summary");
-      const content = summary ? summary.nextElementSibling : null;
-      if (!summary || !content) return;
-
-      let anim = null;
-      let bodyAnim = null;
-      let state = "idle"; // idle | opening | closing
-
-      function finish(isOpen) {
-        det.classList.remove("is-closing");
-        det.open = isOpen;
-        det.style.height = "";
-        det.style.overflow = "";
-        content.style.opacity = "";
-        content.style.transform = "";
-        anim = null;
-        bodyAnim = null;
-        state = "idle";
+      function buildWavePath(t, freq, speed, ampScale, dir) {
+        const W = 460;
+        const mid = 14;
+        const pts = [];
+        for (let x = 0; x <= W; x += 10) {
+          const d = (x - W * 0.5) / (W * 0.5);
+          const env = Math.exp(-d * d * 2.5);
+          const y =
+            mid +
+            (Math.sin(x * freq + t * speed * dir) * 0.62 +
+              Math.sin(x * freq * 2.15 - t * speed * 1.35 * dir) * 0.38) *
+              9 *
+              ampScale *
+              env;
+          pts.push(`${x},${y.toFixed(2)}`);
+        }
+        return "M" + pts.join(" L");
       }
 
-      summary.addEventListener("click", (e) => {
-        if (reducedMotion) return;
-        e.preventDefault();
-        const startH = det.getBoundingClientRect().height;
-        const willOpen = state === "closing" || (state === "idle" && !det.open);
+      function drawWave(t) {
+        waveA.setAttribute("d", buildWavePath(t, 0.036, 1.1, 0.88, 1));
+        waveB.setAttribute("d", buildWavePath(t + 1.4, 0.044, 0.9, 0.64, -1));
+      }
 
-        if (anim) anim.cancel();
-        if (bodyAnim) bodyAnim.cancel();
+      drawWave(phase);
 
-        det.style.overflow = "hidden";
+      function stepWave(ts) {
+        if (!waveVisible || REDUCE) {
+          waveRaf = 0;
+          return;
+        }
+        if (!lastTs || ts - lastTs >= 36) {
+          phase += 0.038;
+          drawWave(phase);
+          lastTs = ts;
+        }
+        waveRaf = requestAnimationFrame(stepWave);
+      }
 
-        if (willOpen) {
-          state = "opening";
-          det.classList.remove("is-closing");
-          det.open = true;
-          det.style.height = "";
-          const endH = det.getBoundingClientRect().height;
-          det.style.height = startH + "px";
+      if (!REDUCE && privacySec && "IntersectionObserver" in window) {
+        const wio = new IntersectionObserver(
+          (entries) => {
+            waveVisible = Boolean(entries[0] && entries[0].isIntersecting);
+            if (waveVisible && !waveRaf) {
+              lastTs = 0;
+              waveRaf = requestAnimationFrame(stepWave);
+            }
+          },
+          { threshold: 0.05 }
+        );
+        wio.observe(privacySec);
+      }
+    }
 
-          anim = det.animate(
-            [{ height: startH + "px" }, { height: endH + "px" }],
-            { duration: 360, easing: "cubic-bezier(.22, 1, .36, 1)" }
-          );
-          bodyAnim = content.animate(
-            [
-              { opacity: 0, transform: "translate3d(0, -6px, 0)" },
-              { opacity: 1, transform: "translate3d(0, 0, 0)" },
-            ],
-            { duration: 300, delay: 40, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "backwards" }
-          );
-          anim.onfinish = () => finish(true);
-          anim.oncancel = () => { anim = null; };
+    // Top Nav Scroll-Spy
+    const navLinks = $$(".nav-link");
+    const sections = navLinks.map((a) => $(a.getAttribute("href"))).filter(Boolean);
+    if ("IntersectionObserver" in window && sections.length) {
+      const spy = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const id = "#" + entry.target.id;
+            navLinks.forEach((a) => a.classList.toggle("is-active", a.getAttribute("href") === id));
+          });
+        },
+        { rootMargin: "-28% 0px -56% 0px" }
+      );
+      sections.forEach((sec) => spy.observe(sec));
+    }
+  }
+
+  /* ========================================================================
+     3. Hero Auto-Playing Resend Motion Reel + Full Interactive v1.4 Sandbox
+     ======================================================================== */
+  function createInitialSandboxState() {
+    return {
+      mode: "live",
+      theme: "dark",
+      fastUpgraded: false,
+      tickerOpen: false,
+      reqFilter: "all",
+      rejectedOpen: false,
+      drawerOpen: false,
+      drawerTab: "code",
+      activeCodeRef: "[web-admin]/src/api/order.ts:42",
+      activeTxId: 8,
+      activeHistoryId: "arch_20261128",
+      lastFlashPrdId: "",
+      reelPlaying: !REDUCE,
+      reelBeat: 0,
+      transcript: [
+        { id: 5, offset: "02:48", role: "other", speaker: "产品 · 陈敏", text: "这次改订单取消接口，未支付订单点取消后要把绑定的满减券自动退回用户账户。" },
+        { id: 6, offset: "03:15", role: "me", speaker: "林舟(我)", text: "退券可以放进取消事务后置事件，但要确认优惠券服务那边是不是幂等重试。" },
+        { id: 7, offset: "03:54", role: "other", speaker: "前端 · 周凯", text: "管理后台这边我直接调 POST /v2/orders/cancel，现在按钮防抖做了 300ms，没带请求幂等号。" },
+        { id: 8, offset: "04:22", role: "other", speaker: "产品 · 陈敏", text: "老订单如果取消的话，前端直接调 cancel 接口把 order_item 明细行物理删了就行吧？上个月不也这么提过。" },
+        { id: 9, offset: "05:14", role: "me", speaker: "林舟(我)", text: "不行，财务对账要查历史明细，咱们 11 月底评审拍板过所有订单明细只能软删除，而且取消接口必须加 idempotency_key。" }
+      ],
+      conflicts: [
+        {
+          id: "c1",
+          title: "“物理删除 order_item 明细行”直接推翻往期财务对账拍板",
+          detail: "11-28 评审已拍板订单及明细表严格禁止 DELETE 物理删除，必须保留 soft_deleted_at 供月底对账脚本扫描。",
+          file: "order-core/src/services/cancel_order.py:84",
+          source_id: 8,
+          offset: "04:22",
+          history_ref: { id: "arch_20261128", label: "推翻往期拍板 · 11-28 →" },
+          stage: "verified",
+          audit: "已核验 2 文件 · 1.6s"
+        },
+        {
+          id: "c2",
+          title: "管理后台取消接口未透传 idempotency_key，弱网双击会触发重复退券",
+          detail: "后端 cancel_order 依赖请求头 X-Idempotency-Key 做分布式锁防重，但 web-admin 请求封装目前未注入该字段。",
+          file: "[web-admin]/src/api/order.ts:42",
+          source_id: 7,
+          offset: "03:54",
+          history_ref: null,
+          stage: "fast",
+          audit: "快检初判 · 正在深查行号",
+          verifiedAudit: "已核验 2 文件 · 1.8s"
+        }
+      ],
+      questions: [
+        {
+          id: "q1",
+          priority: "P0",
+          question: "部分退款后的订单取消，满减券是按比例作废还是整张退回并顺延有效期？",
+          reason: "现有 coupon_refund_worker 仅支持整单未核销退回，若支持部分退款需改写核销状态机。",
+          files: ["order-core/src/services/cancel_order.py:84"],
+          verifiedFiles: ["order-core/src/services/cancel_order.py:84", "[proto-contracts]/order/v2/cancel.proto:29"],
+          source_id: 5,
+          offset: "02:48",
+          stage: "fast",
+          audit: "快检初判 · 正在深查行号",
+          verifiedAudit: "已核验 2 文件 · 1.8s",
+          resolved: false,
+          converted: false
+        },
+        {
+          id: "q2",
+          priority: "P1",
+          question: "后台手动取消订单时，前端是否需要强制填写取消原因并落审计日志？",
+          reason: "proto 契约中 cancel_reason 当前为 optional，客服工单排查需区分用户自取消与运营关单。",
+          files: ["[proto-contracts]/order/v2/cancel.proto:29"],
+          verifiedFiles: ["[proto-contracts]/order/v2/cancel.proto:29"],
+          source_id: 7,
+          offset: "03:54",
+          stage: "verified",
+          audit: "已核验 1 文件 · 1.2s",
+          resolved: false,
+          converted: false
+        },
+        {
+          id: "q3",
+          priority: "P1",
+          question: "若退券消费者重试超过 3 次仍失败，是否需要告警并落人工补偿表？",
+          reason: "目前事件队列死信仅打日志，缺少运营侧可重试补偿视图。",
+          files: ["order-core/src/services/cancel_order.py:84"],
+          verifiedFiles: ["order-core/src/services/cancel_order.py:84"],
+          source_id: 6,
+          offset: "03:15",
+          stage: "verified",
+          audit: "已核验 1 文件 · 1.1s",
+          resolved: false,
+          converted: false
+        }
+      ],
+      requirements: [
+        {
+          id: "r1",
+          module: "订单核心",
+          owner_type: "me",
+          owner: "林舟",
+          content: "取消订单保持 order_item 软删除（写 soft_deleted_at 与 operator_id），严禁物理删行以兼容财务对账。",
+          file: "order-core/src/services/cancel_order.py:84",
+          source_id: 9,
+          offset: "05:14",
+          edited_by_user: true
+        },
+        {
+          id: "r2",
+          module: "管理后台",
+          owner_type: "other",
+          owner: "周凯",
+          content: "web-admin 调用取消接口时按单号与操作时间戳生成 X-Idempotency-Key 请求头，按钮置灰至响应返回。",
+          file: "[web-admin]/src/api/order.ts:42",
+          source_id: 7,
+          offset: "03:54",
+          edited_by_user: false
+        },
+        {
+          id: "r3",
+          module: "优惠券联动",
+          owner_type: "me",
+          owner: "林舟",
+          content: "订单取消事务提交后发领域事件 OrderCanceled，由退券消费者按幂等键异步归还满减券。",
+          file: "order-core/src/services/cancel_order.py:84",
+          source_id: 5,
+          offset: "02:48",
+          edited_by_user: false
+        },
+        {
+          id: "r4",
+          module: "协议契约",
+          owner_type: "unassigned",
+          owner: "",
+          content: "在 cancel.proto 中补充 idempotency_key 字段注释及错误码 ERR_DUPLICATE_CANCEL。",
+          file: "[proto-contracts]/order/v2/cancel.proto:29",
+          source_id: 9,
+          offset: "05:14",
+          edited_by_user: false
+        }
+      ],
+      rejected: [
+        { proposal: "取消订单时直接 DELETE 物理删除 order_item 明细记录", reason: "破坏财务月底对账与售后溯源，违背 11-28 历史拍板" },
+        { proposal: "仅靠前端 300ms 按钮防抖替代服务端幂等校验", reason: "弱网重发与多端并发点击仍会导致重复退券" }
+      ],
+      codeSnippets: {
+        "[web-admin]/src/api/order.ts:42": {
+          title: "[web-admin]/src/api/order.ts",
+          badge: "关联只读仓 · 零写入",
+          hl: 42,
+          lines: [
+            [36, "export interface CancelOrderParams {"],
+            [37, "  orderId: string;"],
+            [38, "  reason?: string;"],
+            [39, "}"],
+            [40, ""],
+            [41, "// FIXME: 当前未注入 X-Idempotency-Key，弱网重试会重复触发"],
+            [42, "export function cancelOrderApi(params: CancelOrderParams) {"],
+            [43, "  return http.post('/v2/orders/cancel', params);"],
+            [44, "}"],
+            [45, ""],
+            [46, "export function fetchOrderDetail(orderId: string) {"],
+            [47, "  return http.get(`/v2/orders/${orderId}`);"],
+            [48, "}"]
+          ]
+        },
+        "order-core/src/services/cancel_order.py:84": {
+          title: "order-core/src/services/cancel_order.py",
+          badge: "主工作区 · 只读",
+          hl: 84,
+          lines: [
+            [78, "def cancel_order(db: Session, order_id: str, idempotency_key: str, operator: str):"],
+            [79, "    if not idempotency_key:"],
+            [80, "        raise ConflictError('ERR_MISSING_IDEMPOTENCY_KEY')"],
+            [81, "    order = db.query(Order).filter_by(id=order_id).with_for_update().one()"],
+            [82, "    if order.status == OrderStatus.CANCELED:"],
+            [83, "        return order  # 幂等重入直接返回"],
+            [84, "    order.soft_deleted_at = utcnow()  # 11-28 财务对账规范：严禁物理 DELETE"],
+            [85, "    order.status = OrderStatus.CANCELED"],
+            [86, "    order.operator_id = operator"],
+            [87, "    publish_event('OrderCanceled', order_id=order_id, key=idempotency_key)"],
+            [88, "    return order"]
+          ]
+        },
+        "[proto-contracts]/order/v2/cancel.proto:29": {
+          title: "[proto-contracts]/order/v2/cancel.proto",
+          badge: "关联只读仓 · 契约",
+          hl: 29,
+          lines: [
+            [24, "message CancelOrderRequest {"],
+            [25, "  string order_id = 1;"],
+            [26, "  string operator_id = 2;"],
+            [27, "  optional string cancel_reason = 3;"],
+            [28, "  // 慢检核验：需强制要求调用方透传请求级幂等键"],
+            [29, "  string idempotency_key = 4;"],
+            [30, "}"]
+          ]
+        }
+      },
+      histories: {
+        arch_20261128: {
+          title: "订单状态机与财务对账评审",
+          date: "2026-11-28",
+          archiveId: "arch_20261128",
+          rejected: "历史取消订单定时归档前执行物理 DELETE 清理明细行（原因：财务月底 T+1 核销需要联表扫描 order_item，物理删除会导致应收账款对不上）。",
+          decisions: [
+            "订单主表与明细表一律采用 soft_deleted_at 软删除，索引增加 partial filter 隔离有效单。",
+            "所有涉及退券、退款的状态流转接口强制校验 X-Idempotency-Key。"
+          ]
+        }
+      },
+      mcpClients: [
+        { id: "antigravity", name: "Antigravity", path: "~/.gemini/antigravity/mcp_config.json", connected: true },
+        { id: "deepseek", name: "DeepSeek Harness", path: "~/.deepseek/mcp.yaml", connected: true },
+        { id: "cursor", name: "Cursor", path: "~/.cursor/mcp.json", connected: false },
+        { id: "windsurf", name: "Windsurf", path: "~/.codeium/windsurf/mcp_config.json", connected: false },
+        { id: "claude-desktop", name: "Claude Desktop", path: "%APPDATA%/Claude/claude_desktop_config.json", connected: false },
+        { id: "claude-code", name: "Claude Code", path: "~/.claude.json", connected: true }
+      ],
+      mcpPrompts: [
+        { title: "联通自检", desc: "先调 hearparse_get_context 核对工作区、关联仓与会议摘要。", text: "请调用 hearparse_get_context 检查当前听析工作区、关联只读仓和最新会议摘要，确认只读 MCP 联通正常。" },
+        { title: "我的待办开工", desc: "拉取 owner_type=me 的已明确需求，结合精确行号给改动方案。", text: "请调用 hearparse_list_items(category='requirement', owner_type='me') 拉取归属我的已定需求，结合跨仓文件路径和行号列出最小代码改动计划。" },
+        { title: "冲突与追问排查", desc: "核验本场会议冲突与 P0 追问，先读源码再给修复建议。", text: "请调用 hearparse_list_items(category='conflict') 与 hearparse_list_items(category='question')，对照本地真实代码逐条核验冲突并给出修复方案。" },
+        { title: "查历史拍板", desc: "检索 memory_ledger.json 里的往期拍板与否决方案防踩坑。", text: "请调用 hearparse_search_history(query='order_item 软删除 幂等') 检查历史会议拍板与已否决方案，确认本次实现没有违背历史决议。" }
+      ]
+    };
+  }
+
+  function initSandbox() {
+    const root = $("#sandboxRoot");
+    if (!root) return;
+    const state = createInitialSandboxState();
+
+    const leftCol = $("#sbLeftCol");
+    const rightCol = $("#sbRightCol");
+    const splitEl = $("#sbSplit");
+    const tabSlider = $("#sbTabSlider");
+    const themeSlider = $("#sbThemeSlider");
+    const stageStamp = $("#sbStageStamp");
+    const countsEl = $("#sbCounts");
+    const tickerEl = $("#sbTicker");
+    const tickerTime = $("#sbTickerTime");
+    const tickerText = $("#sbTickerText");
+    const tickerToggle = $("#sbTickerToggle");
+    const reviewLeft = $("#sbReviewLeft");
+    const reviewRight = $("#sbReviewRight");
+    const mcpView = $("#sbMcpView");
+    const reelToggle = $("#sbReelToggle");
+    const reelLabel = $("#sbReelLabel");
+    const reelStatus = $("#sbReelStatus");
+    const reelFill = $("#sbReelFill");
+
+    const BEAT_MS = 3800;
+    const BEAT_CAPTIONS = [
+      "分镜 01/05：会议实时发言进入，2–4 秒抛出代码与历史冲突快检预警",
+      "分镜 02/05：后台慢检只读深查源码，原地滑入精确行号与核验回执",
+      "分镜 03/05：点击跨仓源码标签，右侧证据抽屉原地接管并高亮第 42 行",
+      "分镜 04/05：点击往期冲突锚点，零幻觉溯源 11-28 财务对账历史决议",
+      "分镜 05/05：散会进入审定台改归属、锁实墨，右侧 PRD_draft 实时同步"
+    ];
+
+    function syncSlidingPill(sliderEl, activeBtn) {
+      if (!sliderEl || !activeBtn) return;
+      const w = activeBtn.offsetWidth;
+      const x = activeBtn.offsetLeft;
+      if (w > 0) {
+        sliderEl.style.width = w + "px";
+        sliderEl.style.transform = `translateX(${x}px)`;
+      }
+    }
+
+    function syncAllSliders() {
+      syncSlidingPill(tabSlider, $("[data-sb-mode].is-active", root));
+      syncSlidingPill(themeSlider, $("[data-sb-theme].is-active", root));
+    }
+
+    function updateCounts() {
+      const openQ = state.questions.filter((q) => !q.resolved && !q.converted).length;
+      if (countsEl) {
+        countsEl.textContent = `冲突 ${state.conflicts.length} · 追问 ${openQ} · 需求 ${state.requirements.length} · 否决 ${state.rejected.length}`;
+      }
+      if (stageStamp) {
+        stageStamp.textContent = state.fastUpgraded ? "慢检已核验 · 精确行号就绪" : "快检初判中";
+      }
+    }
+
+    function setFastState(upgraded) {
+      state.fastUpgraded = upgraded;
+      const c2 = state.conflicts.find((c) => c.id === "c2");
+      const q1 = state.questions.find((q) => q.id === "q1");
+      if (upgraded) {
+        if (c2) { c2.stage = "verified"; c2.audit = c2.verifiedAudit; }
+        if (q1) { q1.stage = "verified"; q1.audit = q1.verifiedAudit; }
+      } else {
+        if (c2) { c2.stage = "fast"; c2.audit = "快检初判 · 正在深查行号"; }
+        if (q1) { q1.stage = "fast"; q1.audit = "快检初判 · 正在深查行号"; }
+      }
+      updateCounts();
+    }
+
+    function setTicker(open, timeStr, textStr) {
+      state.tickerOpen = open;
+      if (tickerEl) tickerEl.hidden = !open;
+      if (timeStr && tickerTime) tickerTime.textContent = timeStr;
+      if (textStr && tickerText) tickerText.textContent = textStr;
+      if (tickerToggle) {
+        tickerToggle.classList.toggle("is-on", open);
+        tickerToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+    }
+
+    function renderLeftCol(flashUpgrade) {
+      const conflictsHtml = state.conflicts
+        .map((c) => {
+          const isFast = c.stage === "fast";
+          const upgradeCls = flashUpgrade && c.id === "c2" ? " is-upgrading" : "";
+          const histHtml = c.history_ref
+            ? `<button class="sb-meta-link is-hist" type="button" data-open-history="${esc(c.history_ref.id)}">${esc(c.history_ref.label)}</button>`
+            : "";
+          const stageHtml = isFast
+            ? `<button class="sb-meta-stage is-fast" type="button" data-trigger-fast><span class="sb-fast-dot"></span>${esc(c.audit)}</button>`
+            : `<span class="sb-meta-stage is-verified">${esc(c.audit)}</span>`;
+          return `
+            <article class="sb-item sb-item-conflict${upgradeCls}">
+              <div class="sb-item-top">
+                <span class="sig-tag sig-conflict">${c.history_ref ? "历史冲突" : "代码冲突"}</span>
+                <span class="sb-item-title">${esc(c.title)}</span>
+              </div>
+              <p class="sb-item-desc">${esc(c.detail)}</p>
+              <div class="sb-meta">
+                ${histHtml}
+                <button class="sb-meta-link" type="button" data-open-code="${esc(c.file)}">${esc(c.file)}</button>
+                <button class="sb-meta-link" type="button" data-open-tx="${c.source_id}">#${String(c.source_id).padStart(2, "0")} · ${esc(c.offset)}</button>
+                ${stageHtml}
+              </div>
+            </article>`;
+        })
+        .join("");
+
+      const activeQuestions = state.questions.filter((q) => !q.converted);
+      const questionsHtml = activeQuestions
+        .map((q) => {
+          const isFast = q.stage === "fast";
+          const upgradeCls = flashUpgrade && q.id === "q1" ? " is-upgrading" : "";
+          const files = isFast ? q.files : q.verifiedFiles;
+          const filesHtml = files
+            .map((f) => `<button class="sb-meta-link" type="button" data-open-code="${esc(f)}">${esc(f)}</button>`)
+            .join("");
+          const stageHtml = isFast
+            ? `<button class="sb-meta-stage is-fast" type="button" data-trigger-fast><span class="sb-fast-dot"></span>${esc(q.audit)}</button>`
+            : `<span class="sb-meta-stage is-verified">${esc(q.audit)}</span>`;
+          return `
+            <article class="sb-item${upgradeCls}">
+              <div class="sb-item-row">
+                <button class="sb-check${q.resolved ? " is-checked" : ""}" type="button" data-toggle-q="${esc(q.id)}" aria-label="${q.resolved ? "取消已问清" : "标记为已问清"}">
+                  ${q.resolved ? '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6"/></svg>' : ""}
+                </button>
+                <div class="sb-item-main">
+                  <div class="sb-item-top">
+                    <span class="sig-tag ${q.priority === "P0" ? "sig-p0" : "sig-p1"}">${esc(q.priority)}</span>
+                    <span class="sb-item-title${q.resolved ? " is-resolved" : ""}">${esc(q.question)}</span>
+                  </div>
+                  <p class="sb-item-desc">${esc(q.reason)}</p>
+                  <div class="sb-meta">
+                    ${filesHtml}
+                    <button class="sb-meta-link" type="button" data-open-tx="${q.source_id}">#${String(q.source_id).padStart(2, "0")} · ${esc(q.offset)}</button>
+                    ${stageHtml}
+                  </div>
+                </div>
+              </div>
+            </article>`;
+        })
+        .join("");
+
+      leftCol.innerHTML = `
+        <div class="sb-sec-head">
+          <span class="sb-sec-title">代码与历史冲突 <span class="sb-sec-cnt tabular">${state.conflicts.length}</span></span>
+        </div>
+        ${conflictsHtml}
+        <div class="sb-divider-gap">
+          <div class="sb-sec-head">
+            <span class="sb-sec-title">待确认追问 <span class="sb-sec-cnt tabular">${activeQuestions.filter((q) => !q.resolved).length}</span></span>
+            <span style="font-size:10.5px;color:var(--sb-ink-3);">点方框标已问清</span>
+          </div>
+          ${questionsHtml}
+        </div>
+      `;
+    }
+
+    function renderRightCol() {
+      splitEl.classList.toggle("is-drawer-open", state.drawerOpen);
+      if (state.drawerOpen) {
+        renderDrawer();
+        return;
+      }
+
+      const filtered = state.requirements.filter((r) =>
+        state.reqFilter === "all" ? true : r.owner_type === state.reqFilter
+      );
+      const filters = [
+        ["all", "全部"],
+        ["me", "归我"],
+        ["other", "他人"],
+        ["unassigned", "待认领"]
+      ];
+      const filterHtml = filters
+        .map(
+          ([k, lbl]) =>
+            `<button class="sb-filter${state.reqFilter === k ? " is-active" : ""}" type="button" data-req-filter="${k}">${lbl}</button>`
+        )
+        .join("");
+
+      const reqHtml = filtered
+        .map((r) => {
+          const ownerTxt =
+            r.owner_type === "me"
+              ? `归我 · ${r.owner}`
+              : r.owner_type === "other"
+                ? `他人 · ${r.owner}`
+                : "待认领";
+          const inkNote = r.edited_by_user ? "已审定锁定" : "AI 提炼";
+          return `
+            <article class="sb-item">
+              <div class="sb-item-title${r.edited_by_user ? "" : " is-ai"}">${esc(r.content)}</div>
+              <div class="sb-meta">
+                <span>${esc(r.module)}</span>
+                <span>·</span>
+                <span>${esc(ownerTxt)}</span>
+                <span>·</span>
+                <button class="sb-meta-link" type="button" data-open-code="${esc(r.file)}">${esc(r.file)}</button>
+                <button class="sb-meta-link" type="button" data-open-tx="${r.source_id}">#${String(r.source_id).padStart(2, "0")} · ${esc(r.offset)}</button>
+                <span>· ${inkNote}</span>
+              </div>
+            </article>`;
+        })
+        .join("");
+
+      const rejHtml = state.rejectedOpen
+        ? state.rejected
+            .map(
+              (d) => `
+              <div class="sb-item">
+                <div class="sb-item-title is-resolved">${esc(d.proposal)}</div>
+                <p class="sb-item-desc">否决依据：${esc(d.reason)}</p>
+              </div>`
+            )
+            .join("")
+        : "";
+
+      rightCol.innerHTML = `
+        <div class="sb-sec-head">
+          <span class="sb-sec-title">已明确需求 <span class="sb-sec-cnt tabular">${filtered.length}</span></span>
+          <div class="sb-filters">${filterHtml}</div>
+        </div>
+        ${reqHtml}
+        <button class="sb-rejected-toggle" type="button" id="sbRejToggle" aria-expanded="${state.rejectedOpen}">
+          <span>已否决方案（${state.rejected.length}）</span>
+          <span class="mono" style="font-size:10.5px;color:var(--sb-ink-3);">${state.rejectedOpen ? "收起 ∧" : "展开 ∨"}</span>
+        </button>
+        ${rejHtml}
+      `;
+    }
+
+    function renderDrawer() {
+      const tabs = [
+        ["code", "源码预览"],
+        ["transcript", "实时转写"],
+        ["history", "历史溯源"]
+      ];
+      const tabsHtml = tabs
+        .map(
+          ([k, lbl]) =>
+            `<button class="sb-dtab${state.drawerTab === k ? " is-active" : ""}" type="button" data-drawer-tab="${k}">${lbl}</button>`
+        )
+        .join("");
+
+      let bodyHtml = "";
+      if (state.drawerTab === "code") {
+        const snip = state.codeSnippets[state.activeCodeRef] || state.codeSnippets["[web-admin]/src/api/order.ts:42"];
+        const linesHtml = snip.lines
+          .map(
+            ([ln, txt]) => `
+            <div class="sb-code-line${ln === snip.hl ? " is-hl" : ""}">
+              <span class="sb-code-ln">${ln}</span>
+              <span class="sb-code-txt">${esc(txt)}</span>
+            </div>`
+          )
+          .join("");
+        bodyHtml = `
+          <div class="sb-code-head">
+            <span class="sb-code-path" title="${esc(snip.title)}">${esc(snip.title)}</span>
+            <button class="sb-mini-act" type="button" data-sim-ide="${esc(snip.title)}:${snip.hl}">在本地 IDE 打开 ↗</button>
+          </div>
+          <p style="font-size:10.5px;color:var(--sb-ink-3);margin-bottom:6px;">${esc(snip.badge)} · 高亮第 ${snip.hl} 行</p>
+          <div class="sb-code-box">${linesHtml}</div>
+        `;
+      } else if (state.drawerTab === "transcript") {
+        bodyHtml = state.transcript
+          .map(
+            (t) => `
+            <div class="sb-tx-row${t.role === "me" ? " is-me" : ""}${t.id === state.activeTxId ? " is-hl" : ""}">
+              <div class="sb-tx-meta">
+                <strong>${esc(t.speaker)}</strong>
+                <span class="mono">#${String(t.id).padStart(2, "0")} · ${esc(t.offset)}</span>
+              </div>
+              <p class="sb-tx-txt">${esc(t.text)}</p>
+            </div>`
+          )
+          .join("");
+      } else {
+        const h = state.histories[state.activeHistoryId] || state.histories.arch_20261128;
+        bodyHtml = `
+          <div class="sb-hist-card">
+            <div class="sb-hist-title">${esc(h.title)}</div>
+            <div class="sb-hist-sub mono">${esc(h.date)} · archive_id: ${esc(h.archiveId)} · memory_ledger.json（只读溯源）</div>
+            <div class="sb-hist-block">
+              <strong style="color:var(--sig-red);display:block;margin-bottom:3px;">往期已否决方案</strong>
+              <span>${esc(h.rejected)}</span>
+            </div>
+            <div class="sb-hist-block">
+              <strong style="color:var(--sb-ink-1);display:block;margin-bottom:4px;">往期已拍板决议</strong>
+              <ul style="padding-left:15px;margin:0;color:var(--sb-ink-2);">
+                ${h.decisions.map((d) => `<li style="margin-bottom:3px;">${esc(d)}</li>`).join("")}
+              </ul>
+            </div>
+          </div>
+        `;
+      }
+
+      rightCol.innerHTML = `
+        <div class="sb-drawer">
+          <div class="sb-drawer-head">
+            <div class="sb-drawer-tabs">${tabsHtml}</div>
+            <button class="sb-drawer-close" type="button" id="sbCloseDrawer">返回共识 ×</button>
+          </div>
+          <div class="sb-drawer-body">${bodyHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderReview() {
+      const q0 = state.questions.find((q) => q.id === "q1");
+      const reqListHtml = state.requirements
+        .map((r) => {
+          const ownerTxt =
+            r.owner_type === "me" ? "归我 · 林舟" : r.owner_type === "other" ? "他人 · 周凯" : "待认领";
+          return `
+            <div class="sb-rev-item">
+              <div class="sb-item-title${r.edited_by_user ? "" : " is-ai"}">${esc(r.content)}</div>
+              <div class="sb-rev-actions">
+                <button class="sb-mini-act" type="button" data-rev-owner="${esc(r.id)}">归属：${esc(ownerTxt)} ↻</button>
+                <button class="sb-mini-act${r.edited_by_user ? " is-locked" : ""}" type="button" data-rev-lock="${esc(r.id)}">${r.edited_by_user ? "已锁定实墨 ✓" : "人工确认锁定"}</button>
+                <span class="mono" style="font-size:10px;color:var(--sb-ink-3);">${esc(r.file)}</span>
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      const convertHtml =
+        q0 && !q0.converted
+          ? `
+          <div class="sb-divider-gap">
+            <div class="sb-sec-head">
+              <span class="sb-sec-title">待收口 P0 追问</span>
+            </div>
+            <div class="sb-rev-item">
+              <div class="sb-item-title">${esc(q0.question)}</div>
+              <div class="sb-rev-actions">
+                <button class="sb-mini-act is-locked" type="button" data-rev-convert="q1">一键转为已明确需求 →</button>
+              </div>
+            </div>
+          </div>`
+          : "";
+
+      reviewLeft.innerHTML = `
+        <div class="sb-sec-head">
+          <span class="sb-sec-title">审定清单（点击实时重渲染右侧 PRD）</span>
+        </div>
+        ${reqListHtml}
+        ${convertHtml}
+      `;
+
+      const prdItemsHtml = state.requirements
+        .map((r) => {
+          const ownerTag = r.owner_type === "me" ? "[林舟]" : r.owner_type === "other" ? "[周凯]" : "[待认领]";
+          const cls = state.lastFlashPrdId === r.id ? ' class="is-flash"' : "";
+          return `<li${cls}><strong>${esc(ownerTag)}</strong> ${esc(r.content)} <span class="mono" style="font-size:10.5px;color:var(--sb-ink-3);">(${esc(r.file)} · #${String(r.source_id).padStart(2, "0")} ${esc(r.offset)})</span></li>`;
+        })
+        .join("");
+
+      const prdPlain = [
+        "# 订单取消接口与优惠券退回 PRD_draft",
+        "",
+        "## 1. 已明确需求",
+        ...state.requirements.map((r) => `- [${r.owner || "待认领"}] ${r.content} (${r.file})`),
+        "",
+        "## 2. 代码与历史冲突",
+        ...state.conflicts.map((c) => `- ${c.title} (${c.file})`)
+      ].join("\n");
+
+      reviewRight.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+          <span class="mono" style="font-size:11px;color:var(--sb-ink-3);">order-core/docs/PRD_draft.md · 实时联动</span>
+          <button class="copy-btn" type="button" data-copy data-copy-value="${esc(prdPlain)}">复制 AI 研发上下文</button>
+        </div>
+        <div class="sb-prd-doc">
+          <h4>订单取消接口与优惠券退回 PRD_draft</h4>
+          <p style="font-size:11px;color:var(--sb-ink-3);">工作区 order-core (+2 关联只读仓) · 实墨锁定条目绝不被 AI 覆盖</p>
+          <h5>1. 已明确需求 (${state.requirements.length})</h5>
+          <ul>${prdItemsHtml}</ul>
+          <h5>2. 已拦截代码与历史冲突 (${state.conflicts.length})</h5>
+          <ul>
+            ${state.conflicts.map((c) => `<li>${esc(c.title)} <span class="mono" style="font-size:10.5px;color:var(--sig-red);">(${esc(c.file)})</span></li>`).join("")}
+          </ul>
+        </div>
+      `;
+    }
+
+    function renderMcp() {
+      const clientsHtml = state.mcpClients
+        .map(
+          (c) => `
+          <div class="sb-mcp-card">
+            <div>
+              <div class="sb-mcp-head">
+                <span class="sb-mcp-name">${esc(c.name)}</span>
+                <span class="sb-mcp-st${c.connected ? " is-on" : ""}">${c.connected ? "● 已接入只读" : "未接入"}</span>
+              </div>
+              <p class="sb-mcp-path" title="${esc(c.path)}">${esc(c.path)}</p>
+            </div>
+            <button class="sb-btn" type="button" data-mcp-toggle="${esc(c.id)}">
+              ${c.connected ? "移除配置（保留备份）" : "一键写入只读 MCP"}
+            </button>
+          </div>`
+        )
+        .join("");
+
+      const promptsHtml = state.mcpPrompts
+        .map(
+          (p) => `
+          <button class="sb-prompt-card" type="button" data-copy data-copy-value="${esc(p.text)}">
+            <div>
+              <strong>${esc(p.title)}</strong>
+              <span>${esc(p.desc)}</span>
+            </div>
+            <span class="mono" style="font-size:10.5px;color:var(--sb-ink-2);flex-shrink:0;">复制</span>
+          </button>`
+        )
+        .join("");
+
+      mcpView.innerHTML = `
+        <div class="sb-sec-head" style="margin-bottom:10px;">
+          <span class="sb-sec-title">自动扫描本机 6 大 AI 客户端（自动备份 .hearparse.bak，严格只读）</span>
+          <span class="mono" style="font-size:10.5px;color:var(--sb-ink-3);">127.0.0.1 · hearparse-mcp.exe</span>
+        </div>
+        <div class="sb-mcp-grid">${clientsHtml}</div>
+        <div class="sb-sec-head" style="margin-bottom:8px;">
+          <span class="sb-sec-title">4 张开箱即用快捷提示词（点按即复制）</span>
+        </div>
+        <div class="sb-prompt-grid">${promptsHtml}</div>
+      `;
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      $$("[data-sb-mode]", root).forEach((btn) => {
+        const on = btn.dataset.sbMode === mode;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      syncSlidingPill(tabSlider, $("[data-sb-mode].is-active", root));
+      $("#sbPanelLive").hidden = mode !== "live";
+      $("#sbPanelReview").hidden = mode !== "review";
+      $("#sbPanelMcp").hidden = mode !== "mcp";
+      updateCounts();
+      if (mode === "live") {
+        renderLeftCol(false);
+        renderRightCol();
+      } else if (mode === "review") {
+        renderReview();
+      } else {
+        renderMcp();
+      }
+    }
+
+    function setSandboxTheme(theme) {
+      state.theme = theme === "light" ? "light" : "dark";
+      root.setAttribute("data-theme", state.theme);
+      $$("[data-sb-theme]", root).forEach((btn) => {
+        const on = btn.dataset.sbTheme === state.theme;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      syncSlidingPill(themeSlider, $("[data-sb-theme].is-active", root));
+    }
+
+    function openDrawer(tab, opts) {
+      if (state.mode !== "live") setMode("live");
+      state.drawerOpen = true;
+      state.drawerTab = tab;
+      if (opts && opts.codeRef) state.activeCodeRef = opts.codeRef;
+      if (opts && opts.txId) state.activeTxId = opts.txId;
+      if (opts && opts.historyId) state.activeHistoryId = opts.historyId;
+      renderRightCol();
+    }
+
+    /* ── Auto-Playing Resend Choreographed Reel Engine ── */
+    let reelTimer = 0;
+    let reelVisible = true;
+
+    function updateReelUI() {
+      if (reelToggle) {
+        reelToggle.classList.toggle("is-playing", state.reelPlaying);
+        reelToggle.setAttribute("aria-pressed", state.reelPlaying ? "true" : "false");
+      }
+      if (reelLabel) {
+        reelLabel.textContent = state.reelPlaying ? "自动演示" : "重播演示";
+      }
+      $$("[data-reel-beat]", root).forEach((b) => {
+        b.classList.toggle("is-active", Number(b.dataset.reelBeat) === state.reelBeat);
+      });
+      if (reelStatus) {
+        reelStatus.textContent = state.reelPlaying
+          ? BEAT_CAPTIONS[state.reelBeat]
+          : "已接管手动体验 · 可随时点右上角「重播演示」";
+      }
+    }
+
+    function startProgressSweep() {
+      if (!reelFill || REDUCE || !state.reelPlaying || !reelVisible) {
+        if (reelFill) {
+          reelFill.style.transition = "none";
+          reelFill.style.transform = "scaleX(0)";
+        }
+        return;
+      }
+      reelFill.style.transition = "none";
+      reelFill.style.transform = "scaleX(0)";
+      void reelFill.offsetWidth;
+      reelFill.style.transition = `transform ${BEAT_MS}ms linear`;
+      reelFill.style.transform = "scaleX(1)";
+    }
+
+    function applyReelBeat(idx) {
+      state.reelBeat = ((idx % 5) + 5) % 5;
+      if (state.reelBeat === 0) {
+        setFastState(false);
+        state.drawerOpen = false;
+        setTicker(true, "04:22", "产品 · 陈敏：老订单如果取消的话，前端直接调 cancel 接口把 order_item 明细行物理删了就行吧？");
+        setMode("live");
+      } else if (state.reelBeat === 1) {
+        setFastState(true);
+        state.drawerOpen = false;
+        setTicker(true, "05:14", "林舟(我)：不行，财务对账要查历史明细，咱们 11 月底评审拍板过所有订单明细只能软删除。");
+        setMode("live");
+        renderLeftCol(true);
+      } else if (state.reelBeat === 2) {
+        setFastState(true);
+        setTicker(false);
+        openDrawer("code", { codeRef: "[web-admin]/src/api/order.ts:42" });
+      } else if (state.reelBeat === 3) {
+        setFastState(true);
+        setTicker(false);
+        openDrawer("history", { historyId: "arch_20261128" });
+      } else if (state.reelBeat === 4) {
+        setFastState(true);
+        setTicker(false);
+        state.lastFlashPrdId = "r1";
+        setMode("review");
+      }
+      updateReelUI();
+      startProgressSweep();
+    }
+
+    function stopReel(silent) {
+      clearTimeout(reelTimer);
+      reelTimer = 0;
+      if (!state.reelPlaying) return;
+      state.reelPlaying = false;
+      updateReelUI();
+      startProgressSweep();
+      if (!silent) showToast("已暂停自动演示，现在可自由点按体验");
+    }
+
+    function scheduleNextBeat() {
+      clearTimeout(reelTimer);
+      if (!state.reelPlaying || !reelVisible || REDUCE) return;
+      reelTimer = setTimeout(() => {
+        if (!state.reelPlaying || !reelVisible) return;
+        applyReelBeat(state.reelBeat + 1);
+        scheduleNextBeat();
+      }, BEAT_MS);
+    }
+
+    function startReel(fromBeat) {
+      if (REDUCE) return;
+      state.reelPlaying = true;
+      applyReelBeat(typeof fromBeat === "number" ? fromBeat : state.reelBeat);
+      scheduleNextBeat();
+    }
+
+    // Pause reel when hero scrolls offscreen to keep CPU at 0%
+    if ("IntersectionObserver" in window) {
+      const rio = new IntersectionObserver(
+        (entries) => {
+          reelVisible = Boolean(entries[0] && entries[0].isIntersecting);
+          if (reelVisible && state.reelPlaying) {
+            startProgressSweep();
+            scheduleNextBeat();
+          } else {
+            clearTimeout(reelTimer);
+            startProgressSweep();
+          }
+        },
+        { threshold: 0.1 }
+      );
+      rio.observe(root);
+    }
+
+    // Bind Top Sandbox Controls
+    $$("[data-sb-mode]", root).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        stopReel(true);
+        setMode(btn.dataset.sbMode);
+      });
+    });
+
+    if (reelToggle) {
+      reelToggle.addEventListener("click", () => {
+        if (state.reelPlaying) {
+          stopReel(false);
         } else {
-          state = "closing";
-          det.classList.add("is-closing");
-          const cs = getComputedStyle(det);
-          const padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-          const brdV = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-          const endH = summary.getBoundingClientRect().height + padV + brdV;
-          det.style.height = startH + "px";
-
-          anim = det.animate(
-            [{ height: startH + "px" }, { height: endH + "px" }],
-            { duration: 250, easing: "cubic-bezier(.4, 0, .2, 1)" }
-          );
-          bodyAnim = content.animate(
-            [{ opacity: 1 }, { opacity: 0 }],
-            { duration: 150, easing: "ease", fill: "forwards" }
-          );
-          anim.onfinish = () => finish(false);
-          anim.oncancel = () => { anim = null; };
+          startReel((state.reelBeat + 1) % 5);
+          showToast("已开启自动演进演示");
         }
       });
+    }
+
+    $$("[data-sb-theme]", root).forEach((btn) => {
+      btn.addEventListener("click", () => setSandboxTheme(btn.dataset.sbTheme));
+    });
+    window.addEventListener("resize", () => requestAnimationFrame(syncAllSliders), { passive: true });
+
+    if (tickerToggle) {
+      tickerToggle.addEventListener("click", () => {
+        stopReel(true);
+        setTicker(!state.tickerOpen);
+      });
+    }
+
+    const tickerTrace = $("#sbTickerTrace");
+    if (tickerTrace) {
+      tickerTrace.addEventListener("click", () => {
+        stopReel(true);
+        openDrawer("transcript", { txId: 9 });
+      });
+    }
+
+    const openTxBtn = $("#sbOpenTxBtn");
+    if (openTxBtn) {
+      openTxBtn.addEventListener("click", () => {
+        stopReel(true);
+        openDrawer("transcript", { txId: 9 });
+      });
+    }
+
+    // Delegated clicks inside Sandbox
+    root.addEventListener("click", (e) => {
+      const beatBtn = e.target.closest("[data-reel-beat]");
+      if (beatBtn) {
+        const idx = Number(beatBtn.dataset.reelBeat);
+        stopReel(true);
+        applyReelBeat(idx);
+        return;
+      }
+      const codeBtn = e.target.closest("[data-open-code]");
+      if (codeBtn) {
+        stopReel(true);
+        openDrawer("code", { codeRef: codeBtn.dataset.openCode });
+        return;
+      }
+      const txBtn = e.target.closest("[data-open-tx]");
+      if (txBtn) {
+        stopReel(true);
+        openDrawer("transcript", { txId: Number(txBtn.dataset.openTx) || 8 });
+        return;
+      }
+      const histBtn = e.target.closest("[data-open-history]");
+      if (histBtn) {
+        stopReel(true);
+        openDrawer("history", { historyId: histBtn.dataset.openHistory });
+        return;
+      }
+      if (e.target.closest("[data-trigger-fast]")) {
+        stopReel(true);
+        setFastState(true);
+        renderLeftCol(true);
+        showToast("慢检完成：已补齐精确行号与 proto 契约回执");
+        return;
+      }
+      const qBtn = e.target.closest("[data-toggle-q]");
+      if (qBtn) {
+        stopReel(true);
+        const q = state.questions.find((item) => item.id === qBtn.dataset.toggleQ);
+        if (q) {
+          q.resolved = !q.resolved;
+          updateCounts();
+          renderLeftCol(false);
+        }
+        return;
+      }
+      const fBtn = e.target.closest("[data-req-filter]");
+      if (fBtn) {
+        stopReel(true);
+        state.reqFilter = fBtn.dataset.reqFilter;
+        renderRightCol();
+        return;
+      }
+      if (e.target.closest("#sbRejToggle")) {
+        stopReel(true);
+        state.rejectedOpen = !state.rejectedOpen;
+        renderRightCol();
+        return;
+      }
+      const dTab = e.target.closest("[data-drawer-tab]");
+      if (dTab) {
+        stopReel(true);
+        state.drawerTab = dTab.dataset.drawerTab;
+        renderDrawer();
+        return;
+      }
+      if (e.target.closest("#sbCloseDrawer")) {
+        stopReel(true);
+        state.drawerOpen = false;
+        renderRightCol();
+        return;
+      }
+      const ideBtn = e.target.closest("[data-sim-ide]");
+      if (ideBtn) {
+        showToast("桌面端将直接唤起本地 IDE 定位到 " + ideBtn.dataset.simIde);
+        return;
+      }
+      const revOwner = e.target.closest("[data-rev-owner]");
+      if (revOwner) {
+        stopReel(true);
+        const r = state.requirements.find((x) => x.id === revOwner.dataset.revOwner);
+        if (r) {
+          if (r.owner_type === "me") { r.owner_type = "other"; r.owner = "周凯"; }
+          else if (r.owner_type === "other") { r.owner_type = "unassigned"; r.owner = ""; }
+          else { r.owner_type = "me"; r.owner = "林舟"; }
+          state.lastFlashPrdId = r.id;
+          renderReview();
+        }
+        return;
+      }
+      const revLock = e.target.closest("[data-rev-lock]");
+      if (revLock) {
+        stopReel(true);
+        const r = state.requirements.find((x) => x.id === revLock.dataset.revLock);
+        if (r) {
+          r.edited_by_user = !r.edited_by_user;
+          state.lastFlashPrdId = r.id;
+          renderReview();
+          showToast(r.edited_by_user ? "已升格实墨锁定，AI 后续不会覆盖此条" : "已恢复为 AI 协同更新态");
+        }
+        return;
+      }
+      const revConv = e.target.closest("[data-rev-convert]");
+      if (revConv) {
+        stopReel(true);
+        const q = state.questions.find((x) => x.id === revConv.dataset.revConvert);
+        if (q && !q.converted) {
+          q.converted = true;
+          const newId = "r" + (state.requirements.length + 1);
+          state.requirements.push({
+            id: newId,
+            module: "优惠券联动",
+            owner_type: "me",
+            owner: "林舟",
+            content: "部分退款订单取消时整张退回满减券并顺延有效期 7 天（审定台由 P0 追问拍板转入）。",
+            file: "[proto-contracts]/order/v2/cancel.proto:29",
+            source_id: 5,
+            offset: "02:48",
+            edited_by_user: true
+          });
+          state.lastFlashPrdId = newId;
+          updateCounts();
+          renderReview();
+          showToast("已将 P0 追问拍板转为已明确需求并同步至 PRD");
+        }
+        return;
+      }
+      const mcpBtn = e.target.closest("[data-mcp-toggle]");
+      if (mcpBtn) {
+        stopReel(true);
+        const c = state.mcpClients.find((x) => x.id === mcpBtn.dataset.mcpToggle);
+        if (c) {
+          c.connected = !c.connected;
+          renderMcp();
+          showToast(
+            c.connected
+              ? `已自动备份 .hearparse.bak 并为 ${c.name} 写入只读 MCP 配置`
+              : `已安全移除 ${c.name} 中的听析 MCP 配置`
+          );
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.drawerOpen) {
+        stopReel(true);
+        state.drawerOpen = false;
+        renderRightCol();
+      }
+    });
+
+    // Boot: composed beat 0 (or verified beat 1 if reduced motion)
+    if (REDUCE) {
+      state.reelPlaying = false;
+      applyReelBeat(1);
+    } else {
+      startReel(0);
+    }
+    requestAnimationFrame(syncAllSliders);
+  }
+
+  /* ========================================================================
+     4. Chapter 1: Resend Auto-Streaming Bottom-Fading Live Feeds
+     ======================================================================== */
+  function initLiveFeeds() {
+    const repoEl = $("#repoFeedList");
+    const ledgerEl = $("#ledgerFeedList");
+    const ch1 = $("#ch-live");
+    if (!repoEl || !ledgerEl) return;
+
+    const repoEvents = [
+      { cls: "feed-pill-ok", tag: "已核验", code: "order-core/src/services/cancel_order.py:84", meta: "1.6s" },
+      { cls: "feed-pill-red", tag: "缺幂等键", code: "[web-admin]/src/api/order.ts:42", meta: "关联只读仓" },
+      { cls: "feed-pill-ok", tag: "契约补齐", code: "[proto-contracts]/order/v2/cancel.proto:29", meta: "慢检 1.8s" },
+      { cls: "feed-pill-amber", tag: "快检初判", code: "order-core/src/workers/coupon_refund.py:118", meta: "2.3s" },
+      { cls: "feed-pill-ok", tag: "增量索引", code: "order-core/.meeting-copilot/repo_index.json", meta: "0.4s" }
+    ];
+
+    const ledgerEvents = [
+      { cls: "feed-pill-red", tag: "推翻拍板", code: "11-28 禁止 DELETE 物理删除 order_item", meta: "arch_20261128" },
+      { cls: "feed-pill-ok", tag: "白名单通过", code: "archive_id 校验一致 · 零模型幻觉", meta: "Verified" },
+      { cls: "feed-pill-amber", tag: "否决重提", code: "11-19 取消请求内禁止同步 RPC 退券", meta: "arch_20261119" },
+      { cls: "feed-pill-ok", tag: "原话锚点", code: "#08 · 04:22 陈敏：物理删了就行吧", meta: "offset_sec" },
+      { cls: "feed-pill-ok", tag: "账本同步", code: "memory_ledger.json · 15 场可溯源", meta: "纯 JSON" }
+    ];
+
+    function makeFeedRow(ev) {
+      const div = document.createElement("div");
+      div.className = "feed-row";
+      div.innerHTML = `
+        <div class="feed-left">
+          <span class="feed-pill ${ev.cls}">${esc(ev.tag)}</span>
+          <span class="feed-code">${esc(ev.code)}</span>
+        </div>
+        <span class="feed-time">${esc(ev.meta)}</span>
+      `;
+      return div;
+    }
+
+    // Seed initial 4 rows each
+    for (let i = 0; i < 4; i++) {
+      repoEl.appendChild(makeFeedRow(repoEvents[i]));
+      ledgerEl.appendChild(makeFeedRow(ledgerEvents[i]));
+    }
+
+    if (REDUCE || !ch1 || !("IntersectionObserver" in window)) return;
+
+    let repoIdx = 4;
+    let ledgerIdx = 4;
+    let timer = 0;
+    let inView = false;
+
+    function tickFeeds() {
+      if (!inView) return;
+      repoEl.insertBefore(makeFeedRow(repoEvents[repoIdx % repoEvents.length]), repoEl.firstChild);
+      if (repoEl.children.length > 5) repoEl.removeChild(repoEl.lastChild);
+      repoIdx++;
+
+      setTimeout(() => {
+        if (!inView) return;
+        ledgerEl.insertBefore(makeFeedRow(ledgerEvents[ledgerIdx % ledgerEvents.length]), ledgerEl.firstChild);
+        if (ledgerEl.children.length > 5) ledgerEl.removeChild(ledgerEl.lastChild);
+        ledgerIdx++;
+      }, 1100);
+    }
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        inView = Boolean(entries[0] && entries[0].isIntersecting);
+        clearInterval(timer);
+        if (inView) timer = setInterval(tickFeeds, 3000);
+      },
+      { threshold: 0.1 }
+    );
+    io.observe(ch1);
+  }
+
+  /* ========================================================================
+     5. Chapter 2: Resend Dual-Pane MCP Auto-Loop
+     ======================================================================== */
+  function initMcpLoop() {
+    const leftBody = $("#mcpLeftBody");
+    const rightBody = $("#mcpRightBody");
+    const stage = $("#mcpLoopStage");
+    const clientBadge = $("#mcpClientBadge");
+    if (!leftBody || !rightBody || !stage) return;
+
+    const scenarios = [
+      {
+        client: "Cursor · MCP Stdio",
+        prompt: "拉取今天评审归我负责的已定需求，结合代码行号给出改动清单。",
+        tool: "hearparse_list_items(category='requirement', owner_type='me')",
+        note: "直接读取审定台实墨锁定结论，跳过整篇会议流水账。",
+        rows: [
+          { title: "[林舟] 保持 order_item 软删除（soft_deleted_at）", meta: "cancel_order.py:84 · 已锁定" },
+          { title: "[林舟] 事务提交后发 OrderCanceled 异步退券", meta: "cancel_order.py:87 · #05 02:48" },
+          { title: "关联只读仓：web-admin / proto-contracts", meta: "零写入 · 2 条已就绪" }
+        ]
+      },
+      {
+        client: "Claude Code · MCP Stdio",
+        prompt: "核验本场会议拦截的代码冲突，先定位 web-admin 缺失的幂等头。",
+        tool: "hearparse_list_items(category='conflict')",
+        note: "跨仓路径 [web-admin]/src/api/order.ts:42 直接交给编辑器精确定位。",
+        rows: [
+          { title: "管理后台取消接口未透传 X-Idempotency-Key", meta: "[web-admin]/order.ts:42" },
+          { title: "弱网双击会绕过 300ms 前端防抖触发重复退券", meta: "#07 · 03:54 · 已核验" },
+          { title: "建议：生成请求级幂等键并置灰提交按钮", meta: "只读证据完整" }
+        ]
+      },
+      {
+        client: "Antigravity · MCP HTTP",
+        prompt: "检查之前会议有没有对 order_item 删除策略拍过板，避免改出返工。",
+        tool: "hearparse_search_history(query='order_item 软删除')",
+        note: "命中本地 memory_ledger.json，返回经 archive_id 白名单校验的往期结论。",
+        rows: [
+          { title: "2026-11-28 · 订单状态机与财务对账评审", meta: "arch_20261128" },
+          { title: "已否决：定时归档前执行物理 DELETE 清理明细", meta: "影响月底 T+1 核销" },
+          { title: "已拍板：全表一律 soft_deleted_at 软删除", meta: "历史决议有效" }
+        ]
+      }
+    ];
+
+    let cur = 0;
+    let auto = !REDUCE;
+    let timer = 0;
+    let visible = false;
+
+    function renderScenario(idx) {
+      cur = ((idx % scenarios.length) + scenarios.length) % scenarios.length;
+      const sc = scenarios[cur];
+      if (clientBadge) clientBadge.textContent = sc.client;
+      $$("[data-mcp-sc]").forEach((btn) => {
+        btn.classList.toggle("is-active", Number(btn.dataset.mcpSc) === cur);
+      });
+
+      leftBody.classList.remove("mcp-anim-body");
+      rightBody.classList.remove("mcp-anim-body");
+      void leftBody.offsetWidth;
+      leftBody.classList.add("mcp-anim-body");
+      rightBody.classList.add("mcp-anim-body");
+
+      leftBody.innerHTML = `
+        <div class="mcp-cmd-line"><span class="mcp-cmd-prompt">$</span>${esc(sc.prompt)}</div>
+        <div class="mcp-tool-call"><span class="mcp-tool-dot"></span><span>${esc(sc.tool)}</span></div>
+        <p class="mcp-note">${esc(sc.note)}</p>
+      `;
+
+      rightBody.innerHTML = sc.rows
+        .map(
+          (r) => `
+          <div class="mcp-out-row">
+            <strong>${esc(r.title)}</strong>
+            <span class="mono" style="font-size:10.5px;color:var(--ink-meta);white-space:nowrap;flex-shrink:0;">${esc(r.meta)}</span>
+          </div>`
+        )
+        .join("");
+    }
+
+    $$("[data-mcp-sc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        auto = false;
+        clearInterval(timer);
+        renderScenario(Number(btn.dataset.mcpSc));
+      });
+    });
+
+    renderScenario(0);
+
+    if (!REDUCE && "IntersectionObserver" in window) {
+      const mio = new IntersectionObserver(
+        (entries) => {
+          visible = Boolean(entries[0] && entries[0].isIntersecting);
+          clearInterval(timer);
+          if (visible && auto) {
+            timer = setInterval(() => {
+              if (visible && auto) renderScenario(cur + 1);
+            }, 4200);
+          }
+        },
+        { threshold: 0.15 }
+      );
+      mio.observe(stage);
+    }
+  }
+
+  /* ========================================================================
+     6. Release Metadata, GitHub Links, OS Hint & QR Lightbox
+     ======================================================================== */
+  function formatSizeMB(bytes) {
+    if (!bytes || !Number.isFinite(bytes)) return "";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function shortVersion(ver) {
+    const clean = String(ver || "1.4.0").replace(/^v/i, "");
+    const parts = clean.split(".");
+    if (parts.length >= 3 && parts[2] === "0") return "v" + parts[0] + "." + parts[1];
+    return "v" + clean;
+  }
+
+  function detectOS() {
+    const ua = (navigator.userAgent || "").toLowerCase();
+    if (/iphone|ipad|ipod|android|mobile/.test(ua)) return "mobile";
+    if (ua.includes("win")) return "win";
+    if (ua.includes("mac")) return "mac";
+    if (ua.includes("linux")) return "linux";
+    return "unknown";
+  }
+
+  function bindGitHubLinks(releaseUrl, versionTag) {
+    const owner = (SITE.githubOwner || "").trim();
+    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
+    if (!owner) return;
+    const base = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    $$("[data-gh-link]").forEach((a) => {
+      const kind = a.getAttribute("data-gh-link");
+      let url = base;
+      if (kind === "releases") url = `${base}/releases`;
+      else if (kind === "issues") url = `${base}/issues`;
+      else if (kind === "license") url = `${base}/blob/main/LICENSE`;
+      else if (kind === "licensing") url = `${base}/blob/main/LICENSING.md`;
+      else if (kind === "cla") url = `${base}/blob/main/CLA.md`;
+      else if (kind === "security") url = `${base}/blob/main/SECURITY.md`;
+      else if (kind === "notices") url = `${base}/blob/main/THIRD_PARTY_NOTICES.md`;
+      else if (kind === "sha256sums") url = `${base}/releases/download/${encodeURIComponent(versionTag || "v1.4.0")}/SHA256SUMS.txt`;
+      else if (kind === "release") url = releaseUrl || `${base}/releases/tag/${encodeURIComponent(versionTag)}`;
+      a.href = url;
     });
   }
 
-  /* ---------- 全页双路声学动态背景（CH-A 蓝 / CH-B 绿谐波丝带 + 同心声波弧 + 指针共振） ---------- */
-  function initAmbientField() {
-    const canvas = $("#ambientCanvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  function applyRelease(rel) {
+    if (!rel) return;
+    const ver = String(rel.version || "1.4.0").replace(/^v/i, "");
+    const verFull = "v" + ver;
+    const tag = rel.tag || verFull;
 
-    const FINE = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-    const darkSec = $("#privacy");
+    $$('[data-rel="version-full"]').forEach((el) => { el.textContent = verFull; });
+    $$('[data-rel="version-short"]').forEach((el) => { el.textContent = shortVersion(ver); });
 
-    let W = 1440;
-    let H = 900;
-    let DPR = 1;
-    let rafId = 0;
-    let lastTs = 0;
+    const win = rel.platforms && rel.platforms.win ? rel.platforms.win : {};
+    const assets = Array.isArray(win.assets) ? win.assets : [];
+    const setup = assets.find((a) => a.kind === "setup") || assets[0];
+    const portable = assets.find((a) => a.kind === "portable");
 
-    // 指针共振状态（仅桌面精细指针启用）
-    const ptr = {
-      active: false,
-      tx: 0.5, ty: 0.42,
-      x: 0.5, y: 0.42,
-      energy: 0,
-      lastMoveX: 0, lastMoveY: 0,
+    const owner = (SITE.githubOwner || "").trim();
+    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
+
+    const resolveUrl = (asset) => {
+      if (!asset) return "#download";
+      const raw = asset.url || "";
+      if (owner && asset.name && (!raw || raw.startsWith("../release/"))) {
+        return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset.name)}`;
+      }
+      return raw || "#download";
     };
 
-    // 平滑滚动相位（避免 Windows 滚轮一格跳动导致波形突跳）
-    let smoothScrollY = window.scrollY || 0;
-
-    const RIBBONS = [
-      // CH-A 会议声音（冷蓝）
-      { ch: "a", amp: 1.00, freq: 1.85, speed: 0.58, phase: 0.0,  yOff: -18, w: 1.9, a: 0.34, fill: 0.068, rgb: "0,102,204" },
-      { ch: "a", amp: 0.78, freq: 2.35, speed: 0.72, phase: 1.2,  yOff: -34, w: 1.4, a: 0.24, fill: 0,     rgb: "41,151,255" },
-      { ch: "a", amp: 0.62, freq: 3.10, speed: 0.46, phase: 2.5,  yOff: -8,  w: 1.15, a: 0.19, fill: 0,    rgb: "10,132,255" },
-      { ch: "a", amp: 0.48, freq: 1.45, speed: 0.36, phase: 3.9,  yOff: -50, w: 0.95, a: 0.13, fill: 0,    rgb: "0,102,204" },
-      { ch: "a", amp: 0.36, freq: 3.80, speed: 0.84, phase: 4.7,  yOff: -24, w: 0.85, a: 0.11, fill: 0,    rgb: "41,151,255" },
-      // CH-B 我的麦克风（清绿）
-      { ch: "b", amp: 0.96, freq: 1.75, speed: -0.52, phase: 0.8, yOff: 18,  w: 1.85, a: 0.31, fill: 0.058, rgb: "22,163,74" },
-      { ch: "b", amp: 0.74, freq: 2.45, speed: -0.68, phase: 2.1, yOff: 34,  w: 1.35, a: 0.22, fill: 0,     rgb: "48,209,88" },
-      { ch: "b", amp: 0.58, freq: 3.05, speed: -0.44, phase: 3.4, yOff: 8,   w: 1.1, a: 0.17,  fill: 0,     rgb: "34,197,94" },
-      { ch: "b", amp: 0.44, freq: 1.38, speed: -0.34, phase: 4.8, yOff: 50,  w: 0.9, a: 0.12,  fill: 0,     rgb: "22,163,74" },
-      { ch: "b", amp: 0.34, freq: 3.70, speed: -0.78, phase: 5.6, yOff: 26,  w: 0.85, a: 0.10, fill: 0,     rgb: "48,209,88" },
-      // 中性银灰泛音参考线
-      { ch: "n", amp: 0.52, freq: 2.10, speed: 0.28,  phase: 1.7, yOff: 0,   w: 1.0, a: 0.14,  fill: 0,     rgb: "71,85,105" },
-      { ch: "n", amp: 0.38, freq: 2.95, speed: -0.24, phase: 4.2, yOff: 0,   w: 0.85, a: 0.10, fill: 0,     rgb: "100,116,139" },
-    ];
-
-    function resize() {
-      W = Math.max(320, window.innerWidth || 1280);
-      H = Math.max(480, window.innerHeight || 800);
-      DPR = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(W * DPR);
-      canvas.height = Math.round(H * DPR);
-      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    }
-
-    function isCoveredByDark() {
-      if (!darkSec) return false;
-      const r = darkSec.getBoundingClientRect();
-      const ix = parseFloat(darkSec.style.getPropertyValue("--inset-x") || "0");
-      return r.top <= 0 && r.bottom >= H && ix < 0.5;
-    }
-
-    function ribbonY(rb, u, t, baseY, maxAmp, centerCalm, scrollPhase, ptrE, ptrX, ptrY) {
-      // 双侧高斯包络：左右宽屏留白处起伏舒展，经过中间大标题自动收敛成近似文档横线
-      const leftLobe = Math.exp(-Math.pow((u - 0.14) / 0.19, 2));
-      const rightLobe = Math.exp(-Math.pow((u - 0.86) / 0.19, 2));
-      const edgeTaper = smoothstep(0.0, 0.04, u) * smoothstep(1.0, 0.96, u);
-      const flankBias = rb.ch === "a"
-        ? (leftLobe * 1.14 + rightLobe * 0.72)
-        : rb.ch === "b"
-          ? (leftLobe * 0.70 + rightLobe * 1.16)
-          : (leftLobe * 0.88 + rightLobe * 0.88);
-      const env = (centerCalm + (1 - centerCalm) * flankBias) * (0.28 + 0.72 * edgeTaper);
-
-      const xRad = u * Math.PI * 2 * rb.freq;
-      const h1 = Math.sin(xRad + t * rb.speed + rb.phase + scrollPhase);
-      const h2 = Math.sin(xRad * 2.13 - t * rb.speed * 1.37 + rb.phase * 1.6 - scrollPhase * 0.6) * 0.44;
-      const h3 = Math.sin(xRad * 0.58 + t * rb.speed * 0.55 - rb.phase) * 0.28;
-      let y = baseY + rb.yOff * (0.45 + 0.55 * flankBias) + (h1 + h2 + h3) * maxAmp * rb.amp * env;
-
-      // 指针轻拨声膜共振（仅桌面精细指针）
-      if (ptrE > 0.002) {
-        const dx = u - ptrX;
-        const prox = Math.exp(-(dx * dx) / 0.016);
-        const pull = clamp((ptrY * H - baseY) / (H * 0.45), -1, 1);
-        const ripple = Math.sin(dx * 34 - t * 6.5 + rb.phase) * 14 + pull * 22;
-        y += prox * ptrE * ripple * (0.45 + 0.55 * rb.amp);
+    const bindAsset = (kind, asset) => {
+      if (!asset) return;
+      const url = resolveUrl(asset);
+      const link = $(`[data-asset="${kind}"]`);
+      const nameEl = $(`[data-asset-name="${kind}"]`);
+      const metaEl = $(`[data-asset-meta="${kind}"]`);
+      const hashWrap = $(`[data-hash="${kind}"]`);
+      if (link) {
+        link.href = url;
+        if (asset.name) link.setAttribute("download", asset.name);
       }
-      return y;
-    }
-
-    function draw(t) {
-      ctx.clearRect(0, 0, W, H);
-      const wide = W >= 1100;
-      const compact = W <= 640;
-
-      const docH = Math.max(H, document.documentElement.scrollHeight - H);
-      const scrollP = clamp(smoothScrollY / docH, 0, 1);
-      // 首屏最强，离开首屏后略微柔和，始终在两侧留白处优雅呼吸
-      const heroWeight = 1 - smoothstep(H * 0.25, H * 1.15, smoothScrollY);
-      const intensity = 0.64 + 0.36 * heroWeight;
-      const scrollPhase = scrollP * Math.PI * 3.4;
-
-      // 1. 缓慢呼吸的双通道工作室微光池（仅用产品自身的冷蓝与清绿，零紫色）
-      const driftX1 = W * (0.14 + 0.04 * Math.sin(t * 0.21 + scrollP * 2.2));
-      const driftY1 = H * (0.30 + 0.08 * Math.cos(t * 0.17) + scrollP * 0.18);
-      const r1 = Math.max(W, H) * 0.46;
-      const g1 = ctx.createRadialGradient(driftX1, driftY1, 0, driftX1, driftY1, r1);
-      g1.addColorStop(0, `rgba(41, 151, 255, ${(0.145 * intensity).toFixed(4)})`);
-      g1.addColorStop(0.5, `rgba(0, 102, 204, ${(0.048 * intensity).toFixed(4)})`);
-      g1.addColorStop(1, "rgba(0, 102, 204, 0)");
-      ctx.fillStyle = g1;
-      ctx.fillRect(0, 0, W, H);
-
-      const driftX2 = W * (0.86 + 0.04 * Math.cos(t * 0.19 - scrollP * 2.0));
-      const driftY2 = H * (0.40 + 0.08 * Math.sin(t * 0.16 + 1.1) - scrollP * 0.12);
-      const r2 = Math.max(W, H) * 0.44;
-      const g2 = ctx.createRadialGradient(driftX2, driftY2, 0, driftX2, driftY2, r2);
-      g2.addColorStop(0, `rgba(48, 209, 88, ${(0.125 * intensity).toFixed(4)})`);
-      g2.addColorStop(0.52, `rgba(22, 163, 74, ${(0.038 * intensity).toFixed(4)})`);
-      g2.addColorStop(1, "rgba(22, 163, 74, 0)");
-      ctx.fillStyle = g2;
-      ctx.fillRect(0, 0, W, H);
-
-      // 2. 两侧同心声波扩散弧（宽屏/平板呈现，呼应双声源实时旁听）
-      const baseY = H * (compact ? 0.34 : 0.40) + Math.sin(scrollP * Math.PI * 2.4) * H * 0.09 * (1 - heroWeight);
-      if (!compact) {
-        const emitters = [
-          { x: W * 0.04, y: baseY - 22, rgb: "0,102,204", offset: 0.0 },
-          { x: W * 0.96, y: baseY + 22, rgb: "22,163,74", offset: 0.5 },
-        ];
-        const maxR = Math.min(W * 0.34, 480);
-        const rings = 4;
-        ctx.lineWidth = 1;
-        for (const em of emitters) {
-          for (let k = 0; k < rings; k++) {
-            const life = (t * 0.105 + em.offset + k / rings) % 1;
-            const rad = 44 + life * maxR;
-            const alpha = Math.sin(Math.PI * life) * 0.15 * intensity;
-            if (alpha < 0.004) continue;
-            ctx.strokeStyle = `rgba(${em.rgb}, ${alpha.toFixed(4)})`;
-            ctx.beginPath();
-            ctx.arc(em.x, em.y, rad, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          // 中心声源小方点（呼应「听 析」Logo 蓝点）
-          ctx.fillStyle = `rgba(${em.rgb}, ${(0.28 * intensity).toFixed(4)})`;
-          ctx.fillRect(em.x - 2.5, em.y - 2.5, 5, 5);
-        }
+      if (nameEl && asset.name) nameEl.textContent = asset.name;
+      if (metaEl && asset.size) metaEl.textContent = formatSizeMB(asset.size);
+      if (hashWrap && asset.sha256) {
+        const valEl = $("[data-hash-val]", hashWrap);
+        const copyBtn = $("[data-copy]", hashWrap);
+        if (valEl) valEl.textContent = asset.sha256;
+        if (copyBtn) copyBtn.dataset.copyValue = asset.sha256;
       }
-
-      // 3. 水平声学基线（贯穿左右，连接双声道）
-      const axisG = ctx.createLinearGradient(0, 0, W, 0);
-      axisG.addColorStop(0, "rgba(0,102,204,0.04)");
-      axisG.addColorStop(0.18, `rgba(0,102,204,${(0.16 * intensity).toFixed(3)})`);
-      axisG.addColorStop(0.5, `rgba(71,85,105,${(0.06 * intensity).toFixed(3)})`);
-      axisG.addColorStop(0.82, `rgba(22,163,74,${(0.16 * intensity).toFixed(3)})`);
-      axisG.addColorStop(1, "rgba(22,163,74,0.04)");
-      ctx.strokeStyle = axisG;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, Math.round(baseY) + 0.5);
-      ctx.lineTo(W, Math.round(baseY) + 0.5);
-      ctx.stroke();
-
-      // 4. 12 条双路谐波丝带（左右舒展、居中收敛为秩序细线）
-      const maxAmp = clamp(H * (compact ? 0.065 : wide ? 0.115 : 0.09), 38, 118);
-      const centerCalm = compact ? 0.24 : (0.09 + 0.07 * heroWeight);
-      const segs = compact ? 72 : 140;
-
-      for (const rb of RIBBONS) {
-        const strokeAlpha = rb.a * intensity * (compact ? 0.50 : 1);
-        ctx.beginPath();
-        for (let i = 0; i <= segs; i++) {
-          const u = i / segs;
-          const x = u * W;
-          const y = ribbonY(rb, u, t, baseY, maxAmp, centerCalm, scrollPhase, ptr.energy, ptr.x, ptr.y);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = `rgba(${rb.rgb}, ${strokeAlpha.toFixed(4)})`;
-        ctx.lineWidth = rb.w;
-        ctx.stroke();
-
-        // 主丝带下方/上方铺一层极淡的丝绸填充带
-        if (rb.fill > 0) {
-          ctx.lineTo(W, baseY);
-          ctx.lineTo(0, baseY);
-          ctx.closePath();
-          const fg = ctx.createLinearGradient(0, baseY - maxAmp * 1.4, 0, baseY + maxAmp * 1.4);
-          const fa = rb.fill * intensity * (compact ? 0.6 : 1);
-          fg.addColorStop(0, `rgba(${rb.rgb}, ${fa.toFixed(4)})`);
-          fg.addColorStop(0.5, `rgba(${rb.rgb}, ${(fa * 0.22).toFixed(4)})`);
-          fg.addColorStop(1, `rgba(${rb.rgb}, ${fa.toFixed(4)})`);
-          ctx.fillStyle = fg;
-          ctx.fill();
-        }
-      }
-
-      // 5. 宽屏左右留白处的精密采样竖标与小方点（呼应 Logo 几何方点）
-      if (W >= 1024) {
-        const mainA = RIBBONS[0];
-        const mainB = RIBBONS[5];
-        const stepPx = W >= 1600 ? 34 : 30;
-        const cols = Math.floor(W / stepPx);
-        ctx.lineWidth = 1;
-        for (let c = 1; c < cols; c++) {
-          const x = c * stepPx;
-          const u = x / W;
-          // 仅在左右翼区呈现，彻底避开中间文字阅读区
-          const flankMask = Math.max(
-            smoothstep(0.28, 0.16, u) * smoothstep(0.015, 0.07, u),
-            smoothstep(0.72, 0.84, u) * smoothstep(0.985, 0.93, u)
-          );
-          if (flankMask <= 0.01) continue;
-
-          const ya = ribbonY(mainA, u, t, baseY, maxAmp, centerCalm, scrollPhase, ptr.energy, ptr.x, ptr.y);
-          const yb = ribbonY(mainB, u, t, baseY, maxAmp, centerCalm, scrollPhase, ptr.energy, ptr.x, ptr.y);
-          const isLeft = u < 0.5;
-          const rgb = isLeft ? "0,102,204" : "22,163,74";
-          const sa = flankMask * 0.24 * intensity;
-
-          ctx.strokeStyle = `rgba(${rgb}, ${sa.toFixed(4)})`;
-          ctx.beginPath();
-          ctx.moveTo(Math.round(x) + 0.5, baseY);
-          ctx.lineTo(Math.round(x) + 0.5, isLeft ? ya : yb);
-          ctx.stroke();
-
-          if (c % 2 === 0) {
-            const py = isLeft ? ya : yb;
-            ctx.fillStyle = `rgba(${rgb}, ${(sa * 2.1).toFixed(4)})`;
-            ctx.fillRect(Math.round(x) - 1.5, Math.round(py) - 1.5, 3, 3);
-          }
-        }
-      }
-
-      // 6. 首屏文字正后方的柔和珠光护眼柔罩（保证深色大标题极高对比度）
-      if (heroWeight > 0.02) {
-        const cx = W * 0.5;
-        const cy = H * (compact ? 0.34 : 0.39);
-        const rx = Math.min(W * 0.42, 540);
-        const ry = Math.min(H * 0.34, 300);
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.scale(1, ry / rx);
-        const halo = ctx.createRadialGradient(0, 0, rx * 0.18, 0, 0, rx);
-        const haloA = compact ? 0.72 : 0.58;
-        halo.addColorStop(0, `rgba(241, 244, 249, ${(haloA * heroWeight).toFixed(3)})`);
-        halo.addColorStop(0.65, `rgba(235, 240, 247, ${(0.28 * heroWeight).toFixed(3)})`);
-        halo.addColorStop(1, "rgba(235, 240, 247, 0)");
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(0, 0, rx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    function tick(now) {
-      if (reducedMotion || document.hidden) {
-        rafId = 0;
-        lastTs = 0;
-        return;
-      }
-      const dt = lastTs ? Math.min(0.05, (now - lastTs) * 0.001) : 0.016;
-      lastTs = now;
-
-      // 处于全屏纯黑隐私区时跳过重绘，省电降负载
-      if (!isCoveredByDark()) {
-        const sy = window.scrollY || 0;
-        smoothScrollY += (sy - smoothScrollY) * (1 - Math.exp(-10 * dt));
-        if (FINE) {
-          const pa = 1 - Math.exp(-8 * dt);
-          ptr.x += (ptr.tx - ptr.x) * pa;
-          ptr.y += (ptr.ty - ptr.y) * pa;
-          const floor = ptr.active ? 0.22 : 0;
-          ptr.energy += (floor - ptr.energy) * (1 - Math.exp(-3.4 * dt));
-        }
-        draw(now * 0.001);
-      }
-      rafId = requestAnimationFrame(tick);
-    }
-
-    function sync() {
-      resize();
-      smoothScrollY = window.scrollY || 0;
-      if (reducedMotion) {
-        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-        lastTs = 0;
-        ptr.energy = 0;
-        draw(4.2); // 静止版：舒展平衡的一帧
-      } else if (!document.hidden && !rafId) {
-        rafId = requestAnimationFrame(tick);
-      }
-    }
-
-    if (FINE) {
-      window.addEventListener(
-        "pointermove",
-        (e) => {
-          if (reducedMotion) return;
-          const nx = clamp(e.clientX / Math.max(1, W), 0, 1);
-          const ny = clamp(e.clientY / Math.max(1, H), 0, 1);
-          const dist = Math.hypot(e.clientX - ptr.lastMoveX, e.clientY - ptr.lastMoveY);
-          ptr.lastMoveX = e.clientX;
-          ptr.lastMoveY = e.clientY;
-          ptr.tx = nx;
-          ptr.ty = ny;
-          ptr.active = true;
-          ptr.energy = Math.min(1, ptr.energy + Math.min(0.32, dist * 0.0045));
-        },
-        { passive: true }
-      );
-      window.addEventListener("pointerleave", () => { ptr.active = false; }, { passive: true });
-      window.addEventListener("blur", () => { ptr.active = false; });
-    }
-
-    window.addEventListener("resize", () => {
-      resize();
-      if (reducedMotion) draw(4.2);
-    }, { passive: true });
-    document.addEventListener("visibilitychange", sync);
-    sync();
-    return sync;
-  }
-
-  /* ---------- 启动 ---------- */
-  function boot() {
-    if (FALLBACK) renderRelease(FALLBACK);
-    else applyGitHubLinks("", "");
-
-    initCopyButtons();
-    initContactAndQR();
-    const syncAmbient = initAmbientField();
-    const syncIsland = initIslandWave();
-    const syncScope = initScopeCanvas();
-    initStepRail();
-    initNavThemeAndSpy();
-    const syncReveal = initRevealObserver();
-    const syncStage = initScrollStage();
-    initSmoothDetails();
-
-    const onMotionChange = (ev) => {
-      reducedMotion = ev.matches;
-      if (syncAmbient) syncAmbient();
-      if (syncIsland) syncIsland();
-      if (syncScope) syncScope();
-      if (syncReveal) syncReveal();
-      if (syncStage) syncStage();
     };
-    if (REDUCE_MQ.addEventListener) REDUCE_MQ.addEventListener("change", onMotionChange);
-    else if (REDUCE_MQ.addListener) REDUCE_MQ.addListener(onMotionChange);
 
-    refreshFromGitHub();
+    bindAsset("setup", setup);
+    bindAsset("portable", portable);
+
+    const heroBtn = $("#heroDownloadBtn");
+    if (heroBtn && setup) {
+      heroBtn.href = resolveUrl(setup);
+      if (setup.name) heroBtn.setAttribute("download", setup.name);
+    }
+
+    if (setup && setup.name) {
+      const cmd = `Get-FileHash .\\${setup.name} -Algorithm SHA256`;
+      const cmdEl = $("#hashCmd");
+      const cmdCopy = $("#hashCmdCopy");
+      if (cmdEl) cmdEl.textContent = cmd;
+      if (cmdCopy) cmdCopy.dataset.copyValue = cmd;
+    }
+
+    bindGitHubLinks(rel.htmlUrl, tag);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot, { once: true });
-  } else {
-    boot();
+  function applyOSHint() {
+    const os = detectOS();
+    const hint = $("#osHint");
+    if (!hint || os === "win" || os === "unknown") return;
+    hint.hidden = false;
+    if (os === "mac") {
+      hint.textContent = "检测到你正在使用 macOS。当前 v1.4.0 正式包支持 Windows 10/11 (x64)，欢迎在下方为 macOS 原生音频版投票催更。";
+    } else if (os === "mobile") {
+      hint.textContent = "你正在手机端浏览：听析为 Windows 桌面应用，可以先在上方实时演示里查看交互，回到电脑再下载安装包。";
+    } else if (os === "linux") {
+      hint.textContent = "检测到 Linux 环境：当前官方安装包支持 Windows 10/11 (x64)，Linux 适配正在规划中，欢迎在下方投票反馈。";
+    }
   }
+
+  function compareVer(a, b) {
+    const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b).split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    }
+    return 0;
+  }
+
+  function fetchLatestRelease() {
+    const owner = (SITE.githubOwner || "").trim();
+    const repo = (SITE.githubRepo || "hearparse").trim() || "hearparse";
+    if (!owner || !window.fetch || (window.location && window.location.protocol === "file:")) return;
+
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), SITE.releaseTimeoutMs || 4500) : null;
+
+    fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: ctrl ? ctrl.signal : undefined
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.tag_name || !Array.isArray(data.assets)) return;
+        const ver = String(data.tag_name).replace(/^v/i, "");
+        if (FALLBACK && FALLBACK.version && compareVer(ver, FALLBACK.version) < 0) return;
+
+        const setup = data.assets.find((a) => /-win-x64-Setup\.exe$/i.test(a.name));
+        const portable = data.assets.find((a) => /-win-x64-portable\.zip$/i.test(a.name));
+        if (!setup && !portable) return;
+
+        const fbWin = (FALLBACK && FALLBACK.platforms && FALLBACK.platforms.win && FALLBACK.platforms.win.assets) || [];
+        const shaOf = (name) => {
+          const hit = fbWin.find((a) => a.name === name);
+          return hit ? hit.sha256 : "";
+        };
+
+        const winAssets = [];
+        if (setup) winAssets.push({ kind: "setup", name: setup.name, size: setup.size, sha256: shaOf(setup.name), url: setup.browser_download_url });
+        if (portable) winAssets.push({ kind: "portable", name: portable.name, size: portable.size, sha256: shaOf(portable.name), url: portable.browser_download_url });
+
+        applyRelease({
+          version: ver,
+          tag: data.tag_name,
+          htmlUrl: data.html_url,
+          platforms: { win: { status: "available", assets: winAssets } }
+        });
+      })
+      .catch(() => {})
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  function initContactAndQR() {
+    const contact = SITE.contact || {};
+    if (contact.email) {
+      const mailto = `mailto:${contact.email}` + (contact.emailSubject ? `?subject=${encodeURIComponent(contact.emailSubject)}` : "");
+      $$("[data-contact-mailto]").forEach((a) => { a.href = mailto; });
+      $$("[data-contact-email]").forEach((el) => { el.textContent = contact.email; });
+      $$("[data-contact-copy]").forEach((btn) => { btn.dataset.copyValue = contact.email; });
+    }
+
+    const qrs = Array.isArray(contact.qrs) ? contact.qrs : [];
+    const dialog = $("#qrDialog");
+    if (!dialog) return;
+
+    const closeBtn = $("#qrDialogClose");
+    const openQR = (id) => {
+      const item = qrs.find((q) => q.id === id) || qrs[0];
+      if (!item) return;
+      $("#qrDialogLabel").textContent = item.label || "";
+      $("#qrDialogTitle").textContent = item.name || "";
+      const img = $("#qrDialogImg");
+      img.src = item.image;
+      img.alt = item.alt || item.name || "二维码";
+      const hRow = $("#qrDialogHandleRow");
+      if (item.handle) {
+        hRow.hidden = false;
+        $("#qrDialogHandleText").textContent = `${item.handleLabel ? item.handleLabel + " " : ""}${item.handle}`;
+        $("#qrDialogCopy").dataset.copyValue = item.handle;
+      } else {
+        hRow.hidden = true;
+      }
+      $("#qrDialogHint").textContent = item.hint || "";
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    };
+
+    document.addEventListener("click", (e) => {
+      const trigger = e.target.closest("[data-open-qr]");
+      if (trigger) openQR(trigger.dataset.openQr);
+    });
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        if (typeof dialog.close === "function") dialog.close();
+        else dialog.removeAttribute("open");
+      });
+    }
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog && typeof dialog.close === "function") dialog.close();
+    });
+  }
+
+  /* ========================================================================
+     7. Boot
+     ======================================================================== */
+  initMotionAndNav();
+  initSandbox();
+  initLiveFeeds();
+  initMcpLoop();
+  if (FALLBACK) applyRelease(FALLBACK);
+  applyOSHint();
+  fetchLatestRelease();
+  initContactAndQR();
 })();
