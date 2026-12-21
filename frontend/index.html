@@ -108,7 +108,7 @@
 
       <div class="tb-right">
         <span class="upd-pill" id="updatePill" hidden>
-          <a id="updateLink" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest" target="_blank" rel="noopener noreferrer" title="前往 GitHub Releases 查看新版本">新版本</a>
+          <a id="updateLink" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest" target="_blank" rel="noopener noreferrer" onclick="openUpdateRelease(event)" title="前往 GitHub Releases 查看新版本">新版本</a>
           <button type="button" onclick="dismissUpdateBanner(event)" aria-label="忽略此版本提醒" title="忽略此版本">×</button>
         </span>
         <span class="link-pill" id="linkState" data-state="ok" role="status" title="本地服务连接正常">本地服务</span>
@@ -194,6 +194,7 @@
           <button class="rail-item" type="button" id="btnRailSettings" onclick="openSettingsModal('ws')" title="设置：项目仓库、声源识别、主题与偏好">
             <svg class="ico"><use href="#i-gear"/></svg>
             <span class="rail-lbl">设置</span>
+            <span class="rail-upd-dot" id="railUpdateDot" hidden aria-hidden="true"></span>
           </button>
         </div>
 
@@ -1049,6 +1050,20 @@
 
         <div class="field-row" style="justify-content:flex-end">
           <button class="btn btn-dark" type="button" onclick="closeSettingsModal(); openAgentModal()"><svg class="i"><use href="#i-bolt"/></svg>配置 CLI / API Key 与连接</button>
+        </div>
+
+        <div class="upd-settings-card" id="updateSettingsRow">
+          <div class="upd-settings-top">
+            <div class="upd-settings-meta">
+              <span class="upd-settings-title">听析 HearParse <span class="mono" id="updCurrentVer">v1.4.1</span></span>
+              <span class="upd-settings-status" id="updSettingsStatus">启动与每 6 小时自动检查更新（优先官网 CDN，免 API 限流）</span>
+            </div>
+            <div class="upd-settings-acts">
+              <button class="btn btn-sm" id="btnCheckUpdate" type="button" onclick="manualCheckForUpdates()">检查更新</button>
+              <a class="btn btn-sm btn-primary" id="btnDownloadUpdate" href="https://github.com/zzhqqa478850-lang/hearparse/releases/latest" target="_blank" rel="noopener noreferrer" onclick="openUpdateRelease(event)" hidden>前往下载</a>
+            </div>
+          </div>
+          <div class="upd-settings-notes" id="updSettingsNotes" hidden></div>
         </div>
 
         <div class="telemetry-compact" id="telemetryCompactRow" hidden>

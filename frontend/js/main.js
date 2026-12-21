@@ -31,16 +31,16 @@ import {
   renderReviewPrd, saveReviewSummary, startEditReviewSummary, toggleReviewMode,
 } from "./review_workbench.js";
 import {
-  addLinkedRepo, appendCandidateHotword, autoCreateAntigravity,
+  addLinkedRepo, appendCandidateHotword, applyUpdateStatus, autoCreateAntigravity,
   browseLinkedRepoFolder, browseWorkspace,
   checkForUpdates, clearMcpToken, clearSavedApiKey, clearSession, clearWorkspaceHotwords,
   closeHelpPop, closeHistoryRefModal, closeLaunchModal, closePrdDrawer, closeSessionEndModal,
   closeSettingsModal, copyMcpClaudeCmd, copyMcpPlainField, copyMcpQuickPrompt, copyMcpUniversalJson, copyPrd, copyText,
   deleteArchiveItem, disconnectManagedAi, dismissUpdateBanner, exportPrd,
   generateMcpToken, handleDeleteSessionClick, initHelpPopoverListeners, installMcpClientAction, isHelpPopOpen,
-  loadArchivesList, maybePromptSessionEnd, muteAutoHotword, onApiPresetChange,
+  loadArchivesList, manualCheckForUpdates, maybePromptSessionEnd, maybeRecheckUpdatesOnFocus, muteAutoHotword, onApiPresetChange,
   onPreferredIdeChange, openAgentModal, openHistoryRefModal, openPrdDrawer, openReviewFromStopModal,
-  openSessionEndModal, openSettingsModal, quickConnectAi,
+  openSessionEndModal, openSettingsModal, openUpdateRelease, quickConnectAi,
   rebuildMemoryLedger, refreshAiStatus, refreshMcpClients, refreshRepoMap, removeLinkedRepo, renameLinkedRepo,
   renderAgentStatus, renderAiLogsAndBanner,
   renderAiModalData, renderAiSettingsTab, renderAppMeta, renderMarkdown,
@@ -394,6 +394,7 @@ function getCmdActions() {
     { label: "会议归档、删除与历史管理", kbd: "G", run: () => openSessionEndModal("manual") },
     { label: "复制为 AI 研发上下文", kbd: "P", run: () => copyAiDevContext() },
     { label: "导出 PRD 到 docs/", kbd: "X", run: () => exportPrd() },
+    { label: "检查软件更新（官网 CDN / GitHub）", kbd: "↑", run: () => { openSettingsModal("ai", "updateSettingsRow"); manualCheckForUpdates(); } },
   ];
 }
 
@@ -869,6 +870,9 @@ const wsHandlers = {
     if (msg.settings) state.settings = { ...(state.settings || {}), ...msg.settings };
     renderMcpSettingsCard();
   },
+  update_status(msg) {
+    if (msg.update) applyUpdateStatus(msg.update);
+  },
   asr_status(msg) {
     state.asr = msg.asr;
     renderAsrStatus();
@@ -1247,6 +1251,7 @@ Object.assign(window, {
   generateMcpToken,
   handleDeleteSessionClick,
   loadArchivesList,
+  manualCheckForUpdates,
   onApiPresetChange,
   onPreferredIdeChange,
   openAgentModal,
@@ -1259,6 +1264,7 @@ Object.assign(window, {
   openReviewFromStopModal,
   openSessionEndModal,
   openSettingsModal,
+  openUpdateRelease,
   quickConnectAi,
   rebuildMemoryLedger,
   refreshAiStatus,
@@ -1334,4 +1340,8 @@ loadInitialState(() => {
   renderAll();
 });
 connectWS(wsHandlers);
-setTimeout(checkForUpdates, 2500);
+setTimeout(() => checkForUpdates({ force: false, silent: true }), 2500);
+setInterval(() => checkForUpdates({ force: false, silent: true }), 6 * 3600 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") maybeRecheckUpdatesOnFocus();
+});

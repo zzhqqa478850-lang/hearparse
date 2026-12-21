@@ -6,13 +6,17 @@ import logging
 import mimetypes
 import os
 import queue
+import re
 import secrets
 import sys
 import threading
 import time
+import webbrowser
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -47,6 +51,8 @@ from backend.telemetry import TelemetryClient
 from backend.paths import (
     APP_DISPLAY_NAME,
     APP_NAME,
+    GITHUB_PAGES_LATEST_URL,
+    GITHUB_PAGES_URL,
     GITHUB_RELEASES_API_URL,
     GITHUB_RELEASES_URL,
     GITHUB_REPO,
@@ -58,6 +64,7 @@ from backend.paths import (
     get_version,
     is_frozen,
     is_newer_version,
+    parse_version_tuple,
 )
 from backend.workspace_sync import WorkspaceSyncManager
 from backend.workspace_tools import read_file_structured, sanitize_repo_alias
@@ -92,6 +99,8 @@ _custom_folder_picker: Optional[Callable[[str], str]] = None
 _desktop_activate_token: str = ""
 _desktop_activate_cb: Optional[Callable[[], None]] = None
 _desktop_hotkey_updater: Optional[Callable[[str], Tuple[bool, str]]] = None
+_desktop_update_notifier: Optional[Callable[[Dict[str, Any]], None]] = None
+_notified_update_version: str = ""
 _hotkey_state: Dict[str, Any] = {
     "supported": False,
     "registered": False,
@@ -101,72 +110,238 @@ _hotkey_state: Dict[str, Any] = {
 _last_watcher_analysis_mtime: float = 0.0
 _last_watcher_prd_mtime: float = 0.0
 _UPDATE_CACHE_TTL_SEC = 6 * 3600.0
+_UPDATE_HTTP_TIMEOUT_SEC = 6.0
 _update_cache: Dict[str, Any] = {"ts": 0.0, "data": None}
+_RELEASE_TAG_RE = re.compile(r"/releases/tag/([^/?#]+)")
 
 
 def _safe_release_url(raw_url: str) -> str:
     url = str(raw_url or "").strip()
-    prefix = f"https://github.com/{GITHUB_REPO}/"
-    return url if url.startswith(prefix) else GITHUB_RELEASES_URL
+    allowed_prefixes = (
+        f"https://github.com/{GITHUB_REPO}/",
+        f"{GITHUB_PAGES_URL.rstrip('/')}/",
+    )
+    if any(url.startswith(p) for p in allowed_prefixes) or url == GITHUB_PAGES_URL.rstrip("/"):
+        return url
+    return GITHUB_RELEASES_URL
+
+
+def _extract_tag_from_release_location(location: str) -> str:
+    m = _RELEASE_TAG_RE.search(str(location or "").strip())
+    if not m:
+        return ""
+    return unquote(m.group(1)).strip()
+
+
+async def _probe_pages_latest(client: Any, current: str) -> Optional[Dict[str, Any]]:
+    """Tier 1: Zero-rate-limit static manifest hosted on GitHub Pages CDN."""
+    try:
+        headers = {
+            "Accept": "application/json",
+            "Cache-Control": "no-cache",
+            "User-Agent": f"{APP_NAME}/{current}",
+        }
+        resp = await client.get(GITHUB_PAGES_LATEST_URL, headers=headers, follow_redirects=True)
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return None
+        raw_ver = str(payload.get("version") or payload.get("tag") or "").strip()
+        latest_clean = raw_ver.lstrip("vV")
+        if not latest_clean or parse_version_tuple(latest_clean) is None:
+            return None
+        return {
+            "source": "pages",
+            "latest_version": latest_clean,
+            "release_url": _safe_release_url(
+                str(payload.get("release_url") or f"https://github.com/{GITHUB_REPO}/releases/tag/v{latest_clean}")
+            ),
+            "release_name": str(payload.get("release_name") or f"{APP_DISPLAY_NAME} {APP_NAME} v{latest_clean}").strip()[:80],
+            "release_notes": str(payload.get("notes") or "").strip()[:240],
+            "published_at": str(payload.get("published_at") or "").strip()[:32],
+        }
+    except Exception as exc:
+        logger.debug("Update probe [pages] skipped: %s", exc)
+        return None
+
+
+async def _probe_github_redirect(client: Any, current: str) -> Optional[Dict[str, Any]]:
+    """Tier 2: GitHub web /releases/latest 302 Location header (no REST API rate limit)."""
+    headers = {"User-Agent": f"{APP_NAME}/{current}"}
+    for method in ("HEAD", "GET"):
+        try:
+            resp = await client.request(method, GITHUB_RELEASES_URL, headers=headers, follow_redirects=False)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                loc = str(resp.headers.get("location") or "")
+                tag = _extract_tag_from_release_location(loc)
+                latest_clean = tag.lstrip("vV")
+                if latest_clean and parse_version_tuple(latest_clean) is not None:
+                    return {
+                        "source": "github_redirect",
+                        "latest_version": latest_clean,
+                        "release_url": _safe_release_url(f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}"),
+                        "release_name": f"{APP_DISPLAY_NAME} {APP_NAME} v{latest_clean}",
+                        "release_notes": "",
+                        "published_at": "",
+                    }
+        except Exception as exc:
+            logger.debug("Update probe [github_redirect %s] skipped: %s", method, exc)
+    return None
+
+
+async def _probe_github_api(client: Any, current: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Tier 3: GitHub REST API fallback (subject to 60 req/hr unauthenticated IP quota)."""
+    try:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"{APP_NAME}/{current}",
+        }
+        resp = await client.get(GITHUB_RELEASES_API_URL, headers=headers, follow_redirects=True)
+        if resp.status_code == 403:
+            body_l = (resp.text or "").lower()
+            if "rate limit" in body_l or resp.headers.get("x-ratelimit-remaining") == "0":
+                return None, "rate_limited"
+            return None, "http_403"
+        if resp.status_code != 200:
+            return None, f"http_{resp.status_code}"
+        payload = resp.json()
+        if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
+            return None, ""
+        tag = str(payload.get("tag_name") or "").strip()
+        latest_clean = tag.lstrip("vV")
+        if not latest_clean or parse_version_tuple(latest_clean) is None:
+            return None, ""
+        return (
+            {
+                "source": "github_api",
+                "latest_version": latest_clean,
+                "release_url": _safe_release_url(str(payload.get("html_url") or "")),
+                "release_name": str(payload.get("name") or tag).strip()[:80],
+                "release_notes": "",
+                "published_at": str(payload.get("published_at") or "").strip()[:32],
+            },
+            "",
+        )
+    except Exception as exc:
+        logger.debug("Update probe [github_api] skipped: %s", exc)
+        return None, "network_error"
+
+
+def _pick_newer_release(a: Optional[Dict[str, Any]], b: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if is_newer_version(str(b.get("latest_version") or ""), str(a.get("latest_version") or "")):
+        return b
+    return a
 
 
 async def _fetch_latest_release(force: bool = False) -> Dict[str, Any]:
+    global _notified_update_version
     current = get_version()
     dismissed = str(workspace_mgr.config.get("dismissed_update_version", "") or "").strip().lstrip("vV")
     base: Dict[str, Any] = {
         "checked": False,
+        "source": "",
         "current_version": current,
         "latest_version": "",
         "has_update": False,
         "dismissed": False,
         "release_url": GITHUB_RELEASES_URL,
         "release_name": "",
+        "release_notes": "",
         "published_at": "",
+        "checked_at": "",
+        "error": "",
     }
     if os.environ.get("HEARPARSE_DISABLE_UPDATE_CHECK", "").strip() in ("1", "true", "TRUE", "yes"):
         return base
 
     now = time.monotonic()
     cached = _update_cache.get("data")
-    if not force and isinstance(cached, dict) and (now - float(_update_cache.get("ts", 0.0))) < _UPDATE_CACHE_TTL_SEC:
+    if (
+        not force
+        and isinstance(cached, dict)
+        and cached.get("checked")
+        and (now - float(_update_cache.get("ts", 0.0))) < _UPDATE_CACHE_TTL_SEC
+    ):
         res = dict(cached)
         latest_clean = str(res.get("latest_version") or "").lstrip("vV")
         res["dismissed"] = bool(res.get("has_update") and dismissed and latest_clean == dismissed)
         return res
 
+    last_err = ""
+    chosen: Optional[Dict[str, Any]] = None
     try:
         import httpx
 
-        headers = {
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"{APP_NAME}/{current}",
-        }
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
-            resp = await client.get(GITHUB_RELEASES_API_URL, headers=headers)
-        if resp.status_code != 200:
-            return base
-        payload = resp.json()
-        if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
-            return {**base, "checked": True}
-        tag = str(payload.get("tag_name") or "").strip()
-        latest_clean = tag.lstrip("vV")
-        has_upd = bool(latest_clean and is_newer_version(latest_clean, current))
-        result = {
-            "checked": True,
-            "current_version": current,
-            "latest_version": latest_clean,
-            "has_update": has_upd,
-            "dismissed": bool(has_upd and dismissed and latest_clean == dismissed),
-            "release_url": _safe_release_url(str(payload.get("html_url") or "")),
-            "release_name": str(payload.get("name") or tag).strip()[:80],
-            "published_at": str(payload.get("published_at") or "").strip()[:32],
-        }
-        _update_cache["ts"] = now
-        _update_cache["data"] = dict(result)
-        return result
+        async with httpx.AsyncClient(timeout=_UPDATE_HTTP_TIMEOUT_SEC) as client:
+            pages_info = await _probe_pages_latest(client, current)
+            chosen = pages_info
+
+            # Probe zero-rate-limit GitHub web redirect if Pages failed, OR when force-checking
+            # and Pages hasn't caught up to a freshly published GitHub Release yet.
+            need_redirect = (chosen is None) or (
+                force and not is_newer_version(str(chosen.get("latest_version") or ""), current)
+            )
+            if need_redirect:
+                redir_info = await _probe_github_redirect(client, current)
+                chosen = _pick_newer_release(chosen, redir_info)
+
+            # Only hit rate-limited GitHub REST API if both Pages and web redirect failed.
+            if chosen is None:
+                api_info, api_err = await _probe_github_api(client, current)
+                if api_info is not None:
+                    chosen = api_info
+                elif api_err:
+                    last_err = api_err
+    except Exception as exc:
+        logger.debug("Update check aborted: %s", exc)
+        last_err = "network_error"
+
+    if chosen is None:
+        return {**base, "error": last_err or "network_error"}
+
+    latest_clean = str(chosen.get("latest_version") or "").lstrip("vV")
+    has_upd = bool(latest_clean and is_newer_version(latest_clean, current))
+    is_dismissed = bool(has_upd and dismissed and latest_clean == dismissed)
+    result = {
+        "checked": True,
+        "source": str(chosen.get("source") or ""),
+        "current_version": current,
+        "latest_version": latest_clean,
+        "has_update": has_upd,
+        "dismissed": is_dismissed,
+        "release_url": _safe_release_url(str(chosen.get("release_url") or "")),
+        "release_name": str(chosen.get("release_name") or f"v{latest_clean}").strip()[:80],
+        "release_notes": str(chosen.get("release_notes") or "").strip()[:240],
+        "published_at": str(chosen.get("published_at") or "").strip()[:32],
+        "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "error": "",
+    }
+    _update_cache["ts"] = now
+    _update_cache["data"] = dict(result)
+
+    if has_upd and not is_dismissed and _desktop_update_notifier is not None and _notified_update_version != latest_clean:
+        _notified_update_version = latest_clean
+        try:
+            _desktop_update_notifier(dict(result))
+        except Exception:
+            logger.debug("Desktop update notifier failed", exc_info=True)
+
+    try:
+        await broadcast({"type": "update_status", "update": result})
     except Exception:
-        # Silent degradation when offline, timed out, or behind firewall
-        return base
+        pass
+    return result
+
+
+def set_update_notifier(notifier: Optional[Callable[[Dict[str, Any]], None]]) -> None:
+    """Registers a desktop tray callback invoked once when a newer release is discovered."""
+    global _desktop_update_notifier
+    _desktop_update_notifier = notifier
 
 
 def set_folder_picker(picker: Optional[Callable[[str], str]]) -> None:
@@ -537,6 +712,10 @@ class UpdateDismissReq(BaseModel):
     version: str = ""
 
 
+class UpdateOpenReq(BaseModel):
+    url: str = ""
+
+
 class SessionClearReq(BaseModel):
     action: str = "archive"  # "archive" | "delete"
     title: str = ""
@@ -677,7 +856,7 @@ async def get_app_version():
 
 @app.get("/api/update/check")
 async def check_for_update(force: bool = False):
-    """Quietly checks GitHub Releases for a newer stable tag; always returns HTTP 200."""
+    """Checks for newer stable release via Pages CDN -> GitHub redirect -> API fallback."""
     return await _fetch_latest_release(force=force)
 
 
@@ -686,6 +865,18 @@ async def dismiss_update(req: UpdateDismissReq):
     ver = str(req.version or "").strip().lstrip("vV")[:32]
     workspace_mgr.update_settings({"dismissed_update_version": ver})
     return {"ok": True, "dismissed_update_version": ver}
+
+
+@app.post("/api/update/open")
+async def open_update_release(req: UpdateOpenReq):
+    """Opens the validated official release/download URL in the system default browser."""
+    safe_url = _safe_release_url(req.url)
+    try:
+        webbrowser.open(safe_url)
+    except Exception as exc:
+        logger.warning("Failed to open release URL %s: %s", safe_url, exc)
+        return {"ok": False, "url": safe_url, "error": str(exc)}
+    return {"ok": True, "url": safe_url}
 
 
 @app.post("/api/desktop/activate")

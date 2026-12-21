@@ -643,6 +643,10 @@ export function renderAppMeta() {
     const modeLbl = appInfo.frozen ? "桌面端" : "源码模式";
     verEl.textContent = `听析 HearParse v${appInfo.version} · ${modeLbl}`;
   }
+  const updVerEl = $("updCurrentVer");
+  if (updVerEl && appInfo.version) {
+    updVerEl.textContent = `v${appInfo.version}`;
+  }
   const bundled = (state.asr && state.asr.bundled_models) || [];
   const bEl = $("appBundleText");
   if (bEl) {
@@ -2393,30 +2397,153 @@ export function stepHelpPop(delta) {
 
 
 let latestUpdateVersion = "";
-export async function checkForUpdates() {
-  try {
-    const res = await api("/api/update/check");
-    const pill = $("updatePill");
-    const link = $("updateLink");
-    if (!pill || !link) return;
-    if (res && res.has_update && !res.dismissed && res.latest_version && res.release_url) {
-      latestUpdateVersion = String(res.latest_version);
-      link.href = String(res.release_url);
+let latestUpdateInfo = null;
+let lastUpdateCheckAt = 0;
+const UPDATE_SOURCE_LABELS = {
+  pages: "官网 CDN",
+  github_redirect: "GitHub Releases",
+  github_api: "GitHub API",
+};
+
+export function applyUpdateStatus(res) {
+  if (!res || typeof res !== "object") return;
+  latestUpdateInfo = res;
+  if (res.checked) lastUpdateCheckAt = Date.now();
+
+  const pill = $("updatePill");
+  const link = $("updateLink");
+  const railDot = $("railUpdateDot");
+  const verEl = $("updCurrentVer");
+  const card = $("updateSettingsRow");
+  const statusEl = $("updSettingsStatus");
+  const notesEl = $("updSettingsNotes");
+  const dlBtn = $("btnDownloadUpdate");
+
+  if (verEl && res.current_version) {
+    verEl.textContent = `v${res.current_version}`;
+  }
+
+  const hasUpd = Boolean(res.has_update && res.latest_version && res.release_url);
+  const dismissed = Boolean(res.dismissed);
+
+  if (hasUpd) {
+    latestUpdateVersion = String(res.latest_version);
+    const url = String(res.release_url);
+    if (link) {
+      link.href = url;
       link.textContent = `v${latestUpdateVersion} 可用`;
       link.title = `发现新版本 v${latestUpdateVersion}（当前 v${res.current_version || ""}），点击前往下载页`;
-      pill.hidden = false;
-    } else {
-      pill.hidden = true;
     }
+    if (pill) pill.hidden = dismissed;
+    if (railDot) railDot.hidden = dismissed;
+    if (card) card.classList.add("has-update");
+    if (statusEl) {
+      const src = UPDATE_SOURCE_LABELS[res.source] || "";
+      const suffix = src ? ` · ${src}` : "";
+      statusEl.textContent = `发现新版本 v${latestUpdateVersion}（当前 v${res.current_version || ""}）${suffix}`;
+    }
+    if (dlBtn) {
+      dlBtn.href = url;
+      dlBtn.textContent = `下载 v${latestUpdateVersion}`;
+      dlBtn.hidden = false;
+    }
+    if (notesEl) {
+      const notes = String(res.release_notes || "").trim();
+      notesEl.textContent = notes;
+      notesEl.hidden = !notes;
+    }
+  } else {
+    if (pill) pill.hidden = true;
+    if (railDot) railDot.hidden = true;
+    if (card) card.classList.remove("has-update");
+    if (dlBtn) dlBtn.hidden = true;
+    if (notesEl) {
+      notesEl.textContent = "";
+      notesEl.hidden = true;
+    }
+    if (statusEl) {
+      if (res.checked) {
+        const src = UPDATE_SOURCE_LABELS[res.source] || "";
+        const tm = res.checked_at ? String(res.checked_at).replace(/^\d{4}-\d{2}-\d{2}\s+/, "").slice(0, 5) : "";
+        const meta = [src, tm].filter(Boolean).join(" · ");
+        statusEl.textContent = `当前已是最新版本${meta ? `（${meta}）` : ""}`;
+      } else if (res.error === "rate_limited") {
+        statusEl.textContent = "更新服务暂时触发限流，请稍后再试";
+      } else if (res.error) {
+        statusEl.textContent = "暂时无法连接更新服务，请检查网络后重试";
+      }
+    }
+  }
+}
+
+export async function checkForUpdates(opts = {}) {
+  const force = Boolean(opts && opts.force);
+  const silent = opts && typeof opts.silent === "boolean" ? opts.silent : !force;
+  const btn = $("btnCheckUpdate");
+  if (!silent && btn) {
+    btn.disabled = true;
+    btn.textContent = "检查中…";
+  }
+  try {
+    const res = await api(force ? "/api/update/check?force=true" : "/api/update/check");
+    applyUpdateStatus(res);
+    if (!silent) {
+      if (res && res.has_update && res.latest_version) {
+        showToast(`发现新版本 v${res.latest_version}，可点击「下载」前往获取`);
+      } else if (res && res.checked) {
+        showToast(`当前已是最新版本 v${res.current_version || ""}`);
+      } else {
+        showToast("暂时无法连接更新服务，请检查网络后重试", "err");
+      }
+    }
+    return res;
   } catch (_) {
-    // Silent ignore when offline or rate-limited
+    if (!silent) showToast("暂时无法连接更新服务，请检查网络后重试", "err");
+    return null;
+  } finally {
+    if (!silent && btn) {
+      btn.disabled = false;
+      btn.textContent = "检查更新";
+    }
+  }
+}
+
+export async function manualCheckForUpdates() {
+  return checkForUpdates({ force: true, silent: false });
+}
+
+export function maybeRecheckUpdatesOnFocus() {
+  const SIX_HOURS_MS = 6 * 3600 * 1000;
+  if (!lastUpdateCheckAt || Date.now() - lastUpdateCheckAt >= SIX_HOURS_MS) {
+    checkForUpdates({ force: false, silent: true });
+  }
+}
+
+export async function openUpdateRelease(ev) {
+  const url =
+    (ev && ev.currentTarget && ev.currentTarget.href) ||
+    (latestUpdateInfo && latestUpdateInfo.release_url) ||
+    "https://github.com/zzhqqa478850-lang/hearparse/releases/latest";
+  if (!document.documentElement.classList.contains("is-desktop")) {
+    return;
+  }
+  if (ev) ev.preventDefault();
+  try {
+    await api("/api/update/open", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+  } catch (_) {
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 }
 
 export async function dismissUpdateBanner(ev) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   const pill = $("updatePill");
+  const railDot = $("railUpdateDot");
   if (pill) pill.hidden = true;
+  if (railDot) railDot.hidden = true;
   if (!latestUpdateVersion) return;
   try {
     await api("/api/update/dismiss", {

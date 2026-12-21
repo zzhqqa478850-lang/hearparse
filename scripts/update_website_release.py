@@ -19,6 +19,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 RELEASE_DIR = REPO / "release"
 OUT = REPO / "website" / "releases.js"
+LATEST_JSON_OUT = REPO / "website" / "latest.json"
+GITHUB_REPO = "zzhqqa478850-lang/hearparse"
+GITHUB_PAGES_URL = "https://zzhqqa478850-lang.github.io/hearparse"
 
 PLATFORM_PATTERNS = {
     "win": [
@@ -98,8 +101,22 @@ def main() -> int:
         f"window.HEARPARSE_RELEASE = {body};\n",
         encoding="utf-8",
     )
+    latest_manifest = {
+        "schema": 1,
+        "version": version,
+        "tag": f"v{version}",
+        "release_name": f"听析 HearParse v{version}",
+        "published_at": args.date,
+        "notes": args.notes or f"听析 HearParse v{version}",
+        "release_url": f"https://github.com/{GITHUB_REPO}/releases/tag/v{version}",
+        "website_url": f"{GITHUB_PAGES_URL}/#download",
+    }
+    LATEST_JSON_OUT.write_text(
+        json.dumps(latest_manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     avail = [k for k, v in platforms.items() if v["status"] == "available"]
-    print(f"wrote {OUT} (v{version}, available: {', '.join(avail) or 'none'})")
+    print(f"wrote {OUT} and {LATEST_JSON_OUT} (v{version}, available: {', '.join(avail) or 'none'})")
     for k in avail:
         for a in platforms[k]["assets"]:
             print(f"  {a['name']}  {a['size']:,} B  sha256={a['sha256'][:16]}...")

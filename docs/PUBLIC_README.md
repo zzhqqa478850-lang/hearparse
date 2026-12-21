@@ -12,11 +12,11 @@
 
 🎧 **免机器人进会** · 🔒 **本地离线零时长限制** · 📖 **多仓只读查冲突** · 🧭 **跨会历史记忆** · 🔌 **本地 MCP 一键直连写代码**
 
-[产品官网 & 在线 10 秒体验 v1.4](https://zzhqqa478850-lang.github.io/hearparse/#sandboxStage) · [立即下载 v1.4.0](https://github.com/zzhqqa478850-lang/hearparse/releases/latest) · [核心特性](#核心特性) · [工作原理](#工作原理) · [隐私与安全](#隐私与安全) · [路线图与投票](#平台支持与路线图) · [联系反馈](#联系与反馈)
+[产品官网 & 在线 10 秒体验 v1.4](https://zzhqqa478850-lang.github.io/hearparse/#sandboxStage) · [立即下载 v1.4.1](https://github.com/zzhqqa478850-lang/hearparse/releases/latest) · [核心特性](#核心特性) · [工作原理](#工作原理) · [隐私与安全](#隐私与安全) · [路线图与投票](#平台支持与路线图) · [联系反馈](#联系与反馈)
 
 <p>
   <a href="https://github.com/zzhqqa478850-lang/hearparse/actions/workflows/ci.yml"><img alt="CI Quality Gates" src="https://github.com/zzhqqa478850-lang/hearparse/actions/workflows/ci.yml/badge.svg" /></a>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/tag/v1.4.0"><img alt="Release v1.4.0" src="https://img.shields.io/badge/release-v1.4.0-176C6B?style=flat" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/tag/v1.4.1"><img alt="Release v1.4.1" src="https://img.shields.io/badge/release-v1.4.1-176C6B?style=flat" /></a>
   <a href="https://github.com/zzhqqa478850-lang/hearparse/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/zzhqqa478850-lang/hearparse/total?label=downloads&color=16181d&style=flat" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-16181d?style=flat" />
   <img alt="Offline ASR" src="https://img.shields.io/badge/ASR-SenseVoice%20%C2%B7%20Silero%20VAD-1A6E38?style=flat" />
@@ -26,13 +26,13 @@
 </p>
 
 <p>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-Setup.exe"><img alt="下载 Windows 安装版 v1.4.0" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-v1.4.0_%C2%B7_216.75_MB-176C6B?style=for-the-badge&labelColor=141311" /></a>
-  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-portable.zip"><img alt="下载 Windows 便携版 v1.4.0" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-v1.4.0_%C2%B7_240.12_MB-2D2B27?style=for-the-badge&labelColor=141311" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/HearParse-1.4.1-win-x64-Setup.exe"><img alt="下载 Windows 安装版 v1.4.1" src="https://img.shields.io/badge/Windows_%E5%AE%89%E8%A3%85%E7%89%88-v1.4.1_%C2%B7_216.76_MB-176C6B?style=for-the-badge&labelColor=141311" /></a>
+  <a href="https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/HearParse-1.4.1-win-x64-portable.zip"><img alt="下载 Windows 便携版 v1.4.1" src="https://img.shields.io/badge/Windows_%E4%BE%BF%E6%90%BA%E7%89%88-v1.4.1_%C2%B7_240.13_MB-2D2B27?style=for-the-badge&labelColor=141311" /></a>
   <a href="https://zzhqqa478850-lang.github.io/hearparse/#sandboxStage"><img alt="在线体验 v1.4 交互工作台" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-v1.4_%E4%BA%A4%E4%BA%92%E6%B2%99%E7%9B%92-1A6E38?style=for-the-badge&labelColor=141311" /></a>
   <a href="#平台支持与路线图"><img alt="macOS 投票排期中" src="https://img.shields.io/badge/macOS-%E6%8A%95%E7%A5%A8%E6%8E%92%E6%9C%9F%E4%B8%AD-5C5851?style=for-the-badge&labelColor=141311" /></a>
 </p>
 
-<sub>AGPL-3.0 开源 · 免管理员安装 · 内置离线语音模型 · 无需 Python · 零前端构建链 · [全部版本](https://github.com/zzhqqa478850-lang/hearparse/releases) · [SHA256SUMS.txt](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/SHA256SUMS.txt) · [更新日志](CHANGELOG.md)</sub>
+<sub>AGPL-3.0 开源 · 免管理员安装 · 内置离线语音模型 · 无需 Python · 零前端构建链 · [全部版本](https://github.com/zzhqqa478850-lang/hearparse/releases) · [SHA256SUMS.txt](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/SHA256SUMS.txt) · [更新日志](CHANGELOG.md)</sub>
 
 </div>
 
@@ -48,7 +48,7 @@
 
 传统会议工具对你的代码库一无所知，只能生成流水账；等你散会一查代码，发现“老接口不兼容、字段根本没存、改这里会推翻上个月财务对账拍板”，只能拉群反复扯皮。
 
-| 对比维度 | 云端会议机器人 / 传统纪要工具 | 会后手动把纪要粘给 AI | **听析 HearParse (v1.4.0)** |
+| 对比维度 | 云端会议机器人 / 传统纪要工具 | 会后手动把纪要粘给 AI | **听析 HearParse (v1.4.1)** |
 | :--- | :--- | :--- | :--- |
 | **懂不懂你的代码** | ❌ 完全盲人，只能按原话总结 | ⚠️ 事后才查，会上已经糊涂答应 | **✅ 多仓库联合只读索引 + 快慢双通道查库 + 跨会议历史冲突预警** |
 | **尴尬程度与隐私** | ❌ 机器人进会场；音频上传云端 | ⚠️ 依赖第三方录音转写上传 | **✅ 免机器人免虚拟声卡；WASAPI 双路本地采集，关联仓零写入** |
@@ -128,23 +128,23 @@
 
 ## 快速开始与下载
 
-### 1. 下载 Windows 发行包（v1.4.0 · x64）
+### 1. 下载 Windows 发行包（v1.4.1 · x64）
 
 | 版本 | 文件名 | 大小 | 说明 | 下载 |
 | :--- | :--- | :--- | :--- | :--- |
-| **安装版（推荐）** | `HearParse-1.4.0-win-x64-Setup.exe` | **216.75 MB** | 默认免管理员安装，内置离线 SenseVoice-Small、Silero VAD 与 `hearparse-mcp.exe`（旧版可直接覆盖升级，保留全部配置与归档） | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-Setup.exe) |
-| **便携版（免安装）** | `HearParse-1.4.0-win-x64-portable.zip` | **240.12 MB** | 解压后直接双击 `HearParse.exe` 运行，不写注册表 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/HearParse-1.4.0-win-x64-portable.zip) |
-| **校验清单** | `SHA256SUMS.txt` | — | 官方安装包 SHA-256 摘要 | [查看 / 下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.0/SHA256SUMS.txt) |
+| **安装版（推荐）** | `HearParse-1.4.1-win-x64-Setup.exe` | **216.76 MB** | 默认免管理员安装，内置离线 SenseVoice-Small、Silero VAD 与 `hearparse-mcp.exe`（旧版可直接覆盖升级，保留全部配置与归档） | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/HearParse-1.4.1-win-x64-Setup.exe) |
+| **便携版（免安装）** | `HearParse-1.4.1-win-x64-portable.zip` | **240.13 MB** | 解压后直接双击 `HearParse.exe` 运行，不写注册表 | [直接下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/HearParse-1.4.1-win-x64-portable.zip) |
+| **校验清单** | `SHA256SUMS.txt` | — | 官方安装包 SHA-256 摘要 | [查看 / 下载](https://github.com/zzhqqa478850-lang/hearparse/releases/download/v1.4.1/SHA256SUMS.txt) |
 
 ```text
-a9f29ad1f98c3dcf867ccfff782ff29f146cff61d9c22b990ffd9195e4a8a6d2  HearParse-1.4.0-win-x64-Setup.exe
-5014a1f1258ae7184705ee4600badf8636b02ccc370adccbd0991fd76d825f3b  HearParse-1.4.0-win-x64-portable.zip
+2ebbf1c51a105faa572790b85f0bda0b87bdab6672a25d6caee22ce2b18bfcb3  HearParse-1.4.1-win-x64-Setup.exe
+159a1e96a8de3f54f968f69a20c6b546b6d285d0a5dbe318f0536f72c603c269  HearParse-1.4.1-win-x64-portable.zip
 ```
 
 在下载目录打开 PowerShell 校验文件完整性：
 
 ```powershell
-Get-FileHash .\HearParse-1.4.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\HearParse-1.4.1-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 <details>
@@ -223,7 +223,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Clean
 ### 演进里程碑与下一站需求投票
 * ✅ **v1.2.0**：快慢双通道分析、持久化增量索引、会后交互式 PRD 审定台与源码一键跳 IDE
 * ✅ **v1.3.0**：多仓库联合只读索引、跨会议轻量历史记忆与时间戳证据链、本地只读 MCP Server + 6 大客户端一键接入
-* ✅ **v1.4.0（当前）**：暖纸面 / 暖石墨双主题 Craft 全面重构、三步主航道与新手步进引导、55/45 职责双栏 + 证据抽屉原地接管、审定台降噪与 0ms `Ctrl+K` 动作面板
+* ✅ **v1.4.1（当前）**：桌面端更新通知加固（官网 CDN `latest.json` → GitHub 302 重定向 → API 三级免限流检查链、6 小时自动复查、托盘与设置页手动检查入口及窄窗保留更新提示）；完整承接 v1.4.0 暖纸面 / 暖石墨双主题 Craft 重构、55/45 职责双栏、证据抽屉原地接管与 0ms `Ctrl+K` 动作面板
 * 🗓 **下一站由你投票决定**（点击前往对应 Issue 点赞或留言催更，同时可点右上角 **Watch → Custom → Releases** 订阅新版本发布）：
   * 🍏 **[macOS 原生版等候与反馈入口](https://github.com/zzhqqa478850-lang/hearparse/issues?q=is%3Aissue+macOS)**（Apple 芯片 / Intel 原生系统音频内录与桌面壳）
   * 🐧 **[Linux (x64 · AppImage / deb) 适配规划与反馈](https://github.com/zzhqqa478850-lang/hearparse/issues?q=is%3Aissue+Linux)**（PipeWire / PulseAudio 环回采集与桌面包）

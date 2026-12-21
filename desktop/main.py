@@ -965,6 +965,72 @@ def run_desktop(port_arg: Optional[int] = None, no_tray: bool = False) -> int:
             return f"停止会议收听{suffix}"
         return f"一键应急开会 · 收听+连 AI{suffix}"
 
+    def _notify_update_available(info: dict[str, Any]) -> None:
+        ti = tray_icon_holder.get("icon")
+        if ti is None or not getattr(ti, "HAS_NOTIFICATION", False):
+            return
+        latest = str(info.get("latest_version") or "").strip()
+        curr = str(info.get("current_version") or version).strip()
+        if not latest:
+            return
+        try:
+            ti.notify(
+                f"发现新版本 v{latest}（当前 v{curr}），打开窗口点击顶栏或「设置 → 检查更新」即可下载。",
+                "听析 HearParse · 发现新版本",
+            )
+        except Exception:
+            pass
+
+    def _check_update_from_tray() -> None:
+        def _worker() -> None:
+            ti = tray_icon_holder.get("icon")
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/update/check?force=true",
+                    method="GET",
+                )
+                with urllib.request.urlopen(req, timeout=14.0) as resp:
+                    info = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except Exception as exc:
+                logger.warning("Tray update check failed: %s", exc)
+                if ti is not None and getattr(ti, "HAS_NOTIFICATION", False):
+                    try:
+                        ti.notify("暂时无法连接更新服务，请检查网络后重试。", "听析 HearParse · 检查更新")
+                    except Exception:
+                        pass
+                return
+
+            if not isinstance(info, dict) or not info.get("checked"):
+                if ti is not None and getattr(ti, "HAS_NOTIFICATION", False):
+                    try:
+                        ti.notify("暂时无法连接更新服务，请检查网络后重试。", "听析 HearParse · 检查更新")
+                    except Exception:
+                        pass
+                return
+
+            if info.get("has_update") and info.get("latest_version"):
+                latest = str(info.get("latest_version"))
+                curr = str(info.get("current_version") or version)
+                _show_window()
+                try:
+                    window.evaluate_js("window.openSettingsModal && window.openSettingsModal('ai', 'updateSettingsRow')")
+                except Exception:
+                    pass
+                if ti is not None and getattr(ti, "HAS_NOTIFICATION", False):
+                    try:
+                        ti.notify(f"发现新版本 v{latest}（当前 v{curr}），请在设置页点击「前往下载」。", "听析 HearParse · 发现新版本")
+                    except Exception:
+                        pass
+            else:
+                curr = str(info.get("current_version") or version)
+                if ti is not None and getattr(ti, "HAS_NOTIFICATION", False):
+                    try:
+                        ti.notify(f"当前已是最新版本 v{curr}。", "听析 HearParse · 检查更新")
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_worker, daemon=True, name="hearparse-tray-update").start()
+
     # Start native Windows system tray icon in background thread (zero LGPL dependencies)
     if not no_tray and sys.platform == "win32":
         try:
@@ -981,6 +1047,7 @@ def run_desktop(port_arg: Optional[int] = None, no_tray: bool = False) -> int:
                 TrayItem(f"在浏览器中打开 (:{port})", lambda: webbrowser.open(url)),
                 TrayItem("打开数据目录", lambda: _open_folder_in_os(get_user_data_dir())),
                 TrayItem(separator=True),
+                TrayItem("检查更新", _check_update_from_tray),
                 TrayItem(f"版本 v{version}", enabled=False),
                 TrayItem("退出听析", _quit_app),
             ]
@@ -991,6 +1058,7 @@ def run_desktop(port_arg: Optional[int] = None, no_tray: bool = False) -> int:
             )
             if ti.run_detached():
                 tray_icon_holder["icon"] = ti
+                srv.set_update_notifier(_notify_update_available)
 
                 def _update_hotkey(hk_str: str) -> tuple[bool, str]:
                     return ti.set_hotkey(hk_str, lambda: _quick_toggle_from_shell("hotkey"))
@@ -1030,6 +1098,7 @@ def run_desktop(port_arg: Optional[int] = None, no_tray: bool = False) -> int:
         srv.set_folder_picker(None)
         srv.set_desktop_activator("", None)
         srv.set_hotkey_updater(None)
+        srv.set_update_notifier(None)
         try:
             ti = tray_icon_holder.get("icon")
             if ti is not None:

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "1.4.1",
+  "tag": "v1.4.1",
+  "release_name": "听析 HearParse v1.4.1",
+  "published_at": "2026-12-21",
+  "notes": "加固桌面端更新通知：三级免限流检查链（官网 CDN → GitHub 重定向 → API）、6 小时周期复查、托盘与设置页手动检查入口及窄窗保留更新提示",
+  "release_url": "https://github.com/zzhqqa478850-lang/hearparse/releases/tag/v1.4.1",
+  "website_url": "https://zzhqqa478850-lang.github.io/hearparse/#download"
+}
